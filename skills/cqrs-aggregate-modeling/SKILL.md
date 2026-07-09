@@ -5,7 +5,7 @@ description: >
   コマンド実行に必要な最小限の状態のみ保持すればよくなり、読み取り責務はリードモデルに
   委譲できる。大きすぎる集約の軽量化、集約境界の再定義、イベントによる状態管理を支援する。
   集約設計、CQRS導入時のモデリング見直し、パフォーマンス問題の解決時に使用。
-  対象言語: 言語非依存。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「CQRSで集約が変わる」「集約が大きすぎる」「集約にメッセージ1000件」
   「集約の更新が重い」「CQRS導入で集約を見直す」「集約を軽量化したい」
   「集約にクエリ用データが混ざっている」「集約の境界を再定義」
@@ -20,14 +20,23 @@ CQRSを導入すると集約のモデリングが変わる。集約はコマン�
 
 ### 典型例: Thread集約が1000件のメッセージを保持
 
-```scala
+```typescript
 // 従来型: 集約がすべてのデータを保持
-case class Message(id: MessageId, text: MessageText, senderId: AccountId,
-                   createdAt: Instant, updatedAt: Instant)
-case class Messages(values: List[Message])
+type Message = Readonly<{
+  id: MessageId;
+  text: MessageText;
+  senderId: AccountId;
+  createdAt: Date;
+  updatedAt: Date;
+}>;
 
-class Thread(id: ThreadId, members: Members, messages: Messages,
-             createdAt: Instant)
+type Thread = Readonly<{
+  kind: "Thread";
+  id: ThreadId;
+  memberIds: ReadonlyArray<AccountId>;
+  messages: ReadonlyArray<Message>; // 全メッセージを保持
+  createdAt: Date;
+}>;
 ```
 
 ### 更新時の問題
@@ -69,61 +78,107 @@ Thread集約の場合、「メッセージ追加」コマンドの検証に必�
 
 ### 再設計後の集約
 
-```scala
-// CQRS/ES: 集約はコマンド検証に必要な最小限の状態のみ保持
-class Thread(id: ThreadId, memberIds: MemberIds, messageIds: MessageIds,
-             createdAt: Instant) {
+```typescript
+import { ok, err, Result } from "neverthrow";
 
-  def addMessage(messageId: MessageId, messageText: MessageText,
-                 senderId: AccountId): Either[ThreadError, Thread] =
-    if (memberIds.contains(senderId)) {
-      // イベントを追記するだけ。1001件の更新は発生しない
-      persistEvent(MessageAdded(id, messageId, messageText, senderId, Instant.now))
-      Right(copy(messageIds = messageIds.add(messageId)))  // IDのみ追加
-    } else {
-      Left(new AddMessageError)
-    }
-}
+// CQRS/ES: 集約はコマンド検証に必要な最小限の状態のみ保持
+type Thread = Readonly<{
+  kind: "Thread";
+  id: ThreadId;
+  memberIds: ReadonlyArray<AccountId>;
+  messageIds: ReadonlyArray<MessageId>; // IDのみ保持
+  createdAt: Date;
+}>;
+
+type NotMemberError = Readonly<{
+  kind: "NotMember";
+  threadId: ThreadId;
+  senderId: AccountId;
+}>;
+
+const Thread = {
+  // 遷移関数は新しい状態と発行イベントのペアを返す。
+  // イベントを追記するだけで、1001件の更新は発生しない
+  addMessage: (
+    thread: Thread,
+    messageId: MessageId,
+    messageText: MessageText,
+    senderId: AccountId,
+    now: Date,
+  ): Result<readonly [Thread, MessageAddedEvent], NotMemberError> =>
+    thread.memberIds.includes(senderId)
+      ? ok([
+          { ...thread, messageIds: [...thread.messageIds, messageId] }, // IDのみ追加
+          buildMessageAddedEvent(thread.id, messageId, messageText, senderId, now),
+        ])
+      : err({ kind: "NotMember", threadId: thread.id, senderId }),
+} as const;
 ```
 
 **メッセージ本文を持たないため、集約は大幅に軽量化される。**
 
 ### イベントの設計
 
-```scala
-sealed trait ThreadEvent
+```typescript
+type MemberAddedEvent = DomainEvent<
+  "MemberAdded",
+  { threadId: ThreadId; accountId: AccountId }
+>;
 
-case class MemberAdded(threadId: ThreadId, accountId: AccountId,
-                       occurredAt: Instant) extends ThreadEvent
+type MessageAddedEvent = DomainEvent<
+  "MessageAdded",
+  {
+    threadId: ThreadId;
+    messageId: MessageId;
+    messageText: MessageText;
+    senderId: AccountId;
+  }
+>;
 
-case class MessageAdded(threadId: ThreadId, messageId: MessageId,
-                       messageText: MessageText, senderId: AccountId,
-                       occurredAt: Instant) extends ThreadEvent
+type MessageUpdatedEvent = DomainEvent<
+  "MessageUpdated",
+  {
+    threadId: ThreadId;
+    messageId: MessageId;
+    messageText: MessageText;
+    senderId: AccountId;
+  }
+>;
 
-case class MessageUpdated(threadId: ThreadId, messageId: MessageId,
-                         messageText: MessageText, senderId: AccountId,
-                         occurredAt: Instant) extends ThreadEvent
+type ThreadEvent = MemberAddedEvent | MessageAddedEvent | MessageUpdatedEvent;
 ```
 
 イベントにはメッセージ本文を含める（リードモデル構築に必要なため）。ただし、集約の状態復元時にはIDのみを反映する。
 
 ### リードモデル（Q側）
 
-```scala
-// イベントを消費してリードモデルを構築
-consumeEventsByThreadIdFromDDBStreams.foreach {
-  case ev: MemberAdded   => insertMember(ev)
-  case ev: MessageAdded  => insertMessage(ev)
-  case ev: MessageUpdated => updateMessage(ev)
-}
+```typescript
+// イベントを消費してリードモデルを構築（kind で分岐し assertNever で網羅）
+const applyThreadEvent = (event: ThreadEvent): ResultAsync<void, ProjectionError> => {
+  switch (event.eventName) {
+    case "MemberAdded":
+      return insertMember(event);
+    case "MessageAdded":
+      return insertMessage(event);
+    case "MessageUpdated":
+      return updateMessage(event);
+    default:
+      return assertNever(event);
+  }
+};
 
 // リードモデルはクエリに最適化されたDTO
-case class MessageDto(id: Long, threadId: Long, text: String,
-                     senderId: Long, createdAt: Instant, updatedAt: Instant)
+type MessageDto = Readonly<{
+  id: string;
+  threadId: string;
+  text: string;
+  senderId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}>;
 
 // 部分取得が可能（ページネーション等）
-val messages: Seq[MessageDto] =
-  MessageDao.findAllByThreadIdWithOffsetLimit(threadId, 0, 100)
+const messages = await messageDao.findAllByThreadId(threadId, { offset: 0, limit: 100 });
 ```
 
 ## Before / After 比較

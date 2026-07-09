@@ -5,7 +5,7 @@ description: >
   検出・是正する。集約は強い整合性境界であり、ユースケースで複数集約を更新する場合は結果整合性を
   使うべきという原則を適用する。コードレビュー、ユースケース設計、リファクタリング時に
   トランザクション境界の問題を検出する場合に使用。
-  対象言語: 言語非依存（Java, Kotlin, Scala, TypeScript, Go, Rust, Python等すべて）。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「複数集約を同じトランザクションで更新している」「ユースケースに@Transactionalがある」
   「集約間の整合性をどう取るか」「Sagaパターンを使うべきか」「トランザクション境界の設計」
   「1トランザクション1集約」「結果整合性の実装」「集約をまたぐトランザクション」
@@ -42,19 +42,17 @@ description: >
 
 ### 問題のあるコード
 
-```kotlin
-class CreateTaskUseCase(
-    private val taskRepository: TaskRepository,
-    private val taskReportRepository: TaskReportRepository,
-) {
-    @Transactional  // ← 複数集約を1トランザクションに閉じ込めている
-    fun execute(taskName: String) {
-        val task = Task(taskName)
-        taskRepository.insert(task)
-        val taskReport = TaskReport(task)
-        taskReportRepository.insert(taskReport)
-    }
-}
+```typescript
+const createTaskUseCase =
+  (taskStore: TaskStore, taskReportStore: TaskReportStore) =>
+  (id: TaskId, name: TaskName): ResultAsync<void, CreateTaskError> =>
+    // ← 複数集約を1トランザクションに閉じ込めている
+    withTransaction((tx) => {
+      const task = Task.create(id, name);
+      return taskStore
+        .insert(tx, task)
+        .andThen(() => taskReportStore.insert(tx, TaskReport.of(task)));
+    });
 ```
 
 **なぜ問題か**:
@@ -66,20 +64,16 @@ class CreateTaskUseCase(
 
 ### 修正後のコード
 
-```kotlin
-class CreateTaskUseCase(
-    private val taskRepository: TaskRepository,
-    private val taskReportRepository: TaskReportRepository,
-) {
-    fun execute(taskName: String) {
-        // 集約ごとに独立したトランザクション
-        val task = Task(taskName)
-        taskRepository.insert(task)
-
-        val taskReport = TaskReport(task)
-        taskReportRepository.insert(taskReport)
-    }
-}
+```typescript
+const createTaskUseCase =
+  (taskStore: TaskStore, taskReportStore: TaskReportStore) =>
+  (id: TaskId, name: TaskName): ResultAsync<void, CreateTaskError> => {
+    // 集約ごとに独立したトランザクション
+    const task = Task.create(id, name);
+    return taskStore
+      .insert(task)
+      .andThen(() => taskReportStore.insert(TaskReport.of(task)));
+  };
 ```
 
 ## そもそもモデリングの問題ではないか
@@ -110,20 +104,23 @@ Task : TaskReport の関係は？
 
 ### 同一集約への統合（1:1の場合）
 
-```kotlin
+```typescript
 // TaskReportが常にTaskと1:1なら同一集約に統合
-class Task private constructor(
-    val id: TaskId,
-    val name: TaskName,
-    val report: TaskReport  // 集約内に含める
-) {
-    companion object {
-        fun create(name: TaskName): Task {
-            val id = TaskId.generate()
-            return Task(id, name, TaskReport.create(id))
-        }
-    }
-}
+type Task = Readonly<{
+  kind: "Task";
+  id: TaskId;
+  name: TaskName;
+  report: TaskReport; // 集約内に含める
+}>;
+
+const Task = {
+  create: (id: TaskId, name: TaskName): Task => ({
+    kind: "Task",
+    id,
+    name,
+    report: TaskReport.create(id),
+  }),
+} as const;
 ```
 
 ## 結果整合性の実現方法
@@ -132,47 +129,34 @@ class Task private constructor(
 
 ### ドメインイベント + 非同期処理
 
-```kotlin
-// 1. Task集約がドメインイベントを発行
-class Task private constructor(
-    val id: TaskId,
-    val name: TaskName,
-    private val events: List<DomainEvent>
-) {
-    companion object {
-        fun create(name: TaskName): Task {
-            val id = TaskId.generate()
-            return Task(
-                id, name,
-                listOf(TaskCreated(id, name))  // イベント発行
-            )
-        }
-    }
+```typescript
+// 1. ドメインイベントの定義（不変なレコード）
+type TaskCreatedEvent = DomainEvent<
+  "TaskCreated",
+  { taskId: TaskId; name: TaskName }
+>;
 
-    fun domainEvents(): List<DomainEvent> = events.toList()
-}
+// 2. ユースケース層でイベントを生成し、状態と同一トランザクションで永続化
+//    （Outboxパターン。原子性をストアのインターフェースに表現する）
+type TaskStore = Readonly<{
+  save: (
+    task: Task,
+    events: ReadonlyArray<TaskCreatedEvent>,
+  ) => ResultAsync<void, RepositoryError>;
+}>;
 
-// 2. ユースケースでTask保存後、イベントを発行
-class CreateTaskUseCase(
-    private val taskRepository: TaskRepository,
-    private val eventPublisher: DomainEventPublisher,
-) {
-    fun execute(taskName: String) {
-        val task = Task.create(TaskName(taskName))
-        taskRepository.store(task)
-        eventPublisher.publishAll(task.domainEvents())
-    }
-}
+const createTaskUseCase =
+  (taskStore: TaskStore) =>
+  (id: TaskId, name: TaskName, now: Date): ResultAsync<void, RepositoryError> => {
+    const task = Task.create(id, name);
+    return taskStore.save(task, [buildTaskCreatedEvent(now)(task)]);
+  };
 
 // 3. イベントハンドラでTaskReport作成（別トランザクション）
-class TaskCreatedEventHandler(
-    private val taskReportRepository: TaskReportRepository,
-) {
-    fun handle(event: TaskCreated) {
-        val taskReport = TaskReport.create(event.taskId)
-        taskReportRepository.store(taskReport)
-    }
-}
+const handleTaskCreated =
+  (taskReportStore: TaskReportStore) =>
+  (event: TaskCreatedEvent): ResultAsync<void, RepositoryError> =>
+    taskReportStore.save(TaskReport.create(event.payload.taskId));
 ```
 
 ### ダブルコミット問題とSaga

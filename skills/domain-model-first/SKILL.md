@@ -9,7 +9,7 @@ description: >-
 
 # ドメインモデル中心の開発手順
 
-> このガイドは特定のプログラミング言語に依存せず、どの言語でも適用可能な原則を説明しています。コード例はTypeScriptで示していますが、概念は他の言語にも応用できます。
+> コード例は関数型ドメインモデリング（判別可能ユニオン + コンパニオンオブジェクト + Result型）のTypeScriptで示しています。
 
 ## テストファーストのドメインモデル設計・実装
 
@@ -42,32 +42,33 @@ description: >-
 
 ```typescript
 // Taskのテスト例
+// フィクスチャは as const satisfies で判別子のリテラル型を保つ
 describe("Task", () => {
-  it("タスクが完了しているかどうかを確認できる", () => {
-    const taskId = TaskId.of("task-1");
-    const title = TaskTitle.of("テストタスク");
+  it("タスクを完了できる", () => {
+    const task = {
+      kind: "IncompleteTask",
+      id: "task-1" as TaskId,
+      title: "テストタスク" as TaskTitle,
+      createdAt: new Date("2023-03-01T10:00:00"),
+    } as const satisfies IncompleteTask;
 
-    const task = Task.of({
-      id: taskId,
-      title: title,
-      completed: false,
-      createdAt: new Date("2023-03-01T10:00:00")
-    });
+    expect(Task.isCompleted(task)).toBe(false);
 
-    expect(task.isCompleted()).toBe(false);
-
-    const completedTask = task.markAsCompleted();
-    expect(completedTask.isCompleted()).toBe(true);
+    // 遷移関数は新しいオブジェクトを返す（now は引数で注入）
+    const completed = Task.complete(task, new Date("2023-03-02T10:00:00"));
+    expect(Task.isCompleted(completed)).toBe(true);
   });
 
-  it("期限日が未来の日付であることを検証できる", () => {
-    const pastDate = new Date();
-    pastDate.setDate(pastDate.getDate() - 1); // 昨日の日付
+  it("期限日が過去の場合は型付きエラーを返す", () => {
+    const pastDate = new Date("2023-02-28T10:00:00");
+    const now = new Date("2023-03-01T10:00:00");
 
-    const result = Task.validateDueDate(pastDate);
+    const result = DueDate.create(pastDate, now);
 
-    expect(result.isFailure()).toBe(true);
-    expect(result.error.message).toContain("期限は未来の日付である必要があります");
+    expect(result.isErr()).toBe(true);
+    result.mapErr((error) => {
+      expect(error.kind).toBe("DueDateInPast");
+    });
   });
 });
 ```
@@ -106,52 +107,46 @@ describe("Task", () => {
 ### テスト例
 
 ```typescript
-describe("CompleteTaskUseCase", () => {
-  let taskRepository: TaskRepositoryInMemory;
-  let completeTaskUseCase: CompleteTaskUseCase;
+describe("completeTaskUseCase", () => {
+  const fixedNow = new Date("2023-03-02T10:00:00");
 
-  beforeEach(() => {
-    taskRepository = new TaskRepositoryInMemory();
+  const incompleteTask = {
+    kind: "IncompleteTask",
+    id: "task-1" as TaskId,
+    title: "未完了タスク" as TaskTitle,
+    createdAt: new Date("2023-03-01T10:00:00"),
+  } as const satisfies IncompleteTask;
 
-    const task1 = Task.of({
-      id: TaskId.of("task-1"),
-      title: TaskTitle.of("未完了タスク"),
-      completed: false,
-      createdAt: new Date("2023-03-01T10:00:00"),
-    });
-
-    const task2 = Task.of({
-      id: TaskId.of("task-2"),
-      title: TaskTitle.of("既に完了しているタスク"),
-      completed: true,
-      createdAt: new Date("2023-03-01T13:00:00"),
-    });
-
-    taskRepository.save(task1);
-    taskRepository.save(task2);
-
-    completeTaskUseCase = new CompleteTaskUseCase(taskRepository);
-  });
+  // ユースケースは高階関数。依存（リポジトリ・時刻）を引数で注入する
+  const buildUseCase = () => {
+    const taskRepository = inMemoryTaskRepository([incompleteTask]);
+    return {
+      taskRepository,
+      execute: completeTaskUseCase(taskRepository, () => fixedNow),
+    };
+  };
 
   it("タスクを完了できる", async () => {
-    const result = await completeTaskUseCase.execute({
-      taskId: "task-1",
+    const { taskRepository, execute } = buildUseCase();
+
+    const result = await execute("task-1" as TaskId);
+
+    expect(result.isOk()).toBe(true);
+    const updated = await taskRepository.findById("task-1" as TaskId);
+    updated.map((task) => {
+      expect(task?.kind).toBe("CompletedTask");
     });
-
-    expect(result.isSuccess()).toBe(true);
-
-    const updatedTask = await taskRepository.findById(TaskId.of("task-1"));
-    expect(updatedTask.isSuccess()).toBe(true);
-    expect(updatedTask.value.isCompleted()).toBe(true);
   });
 
-  it("存在しないタスクを処理できる", async () => {
-    const result = await completeTaskUseCase.execute({
-      taskId: "non-existent",
-    });
+  it("存在しないタスクは型付きエラーを返す", async () => {
+    const { execute } = buildUseCase();
 
-    expect(result.isFailure()).toBe(true);
-    expect(result.error.message).toContain("タスクが見つかりません");
+    const result = await execute("non-existent" as TaskId);
+
+    expect(result.isErr()).toBe(true);
+    result.mapErr((error) => {
+      expect(error.kind).toBe("TaskNotFound");
+    });
   });
 });
 ```

@@ -3,13 +3,15 @@ name: domain-building-blocks
 description: >-
   DDDのビルディングブロック（値オブジェクト、エンティティ、集約、ドメインサービス）の設計ガイド。
   ドメインモデリング、エンティティ設計、集約境界の決定、値オブジェクトの実装時に使用。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「値オブジェクトを作りたい」「集約の設計」「ドメインサービスの書き方」
   「エンティティと値オブジェクトの違い」「DDDで実装したい」等のドメインモデリング関連リクエストで起動。
 ---
 
 # ドメインモデルのビルディングブロック
 
-> このガイドは特定のプログラミング言語に依存せず、どの言語でも適用可能な原則を説明しています。コード例はTypeScriptで示していますが、概念は他の言語にも応用できます。
+関数型ドメインモデリング（判別可能ユニオン + コンパニオンオブジェクト + Result型）で
+DDDのビルディングブロックを実装する。
 
 ドメイン駆動設計では、適切なドメインモデルのビルディングブロックを使うことが重要です。
 
@@ -21,124 +23,67 @@ description: >-
 - **不変**: 一度作成したら変更できない
 - **自己完結的**: 他のエンティティへの参照を持たない
 
+`Readonly<>` な型とコンパニオンオブジェクトで実装する。生成はスマートコンストラクタ
+（`create`）に一元化し、制約違反は `kind` 判別子付きの型付きエラーで返す。
+
 ```typescript
-import * as E from 'fp-ts/Either';
+import { ok, err, Result } from "neverthrow";
 
-class IllegalArgumentError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'IllegalArgumentError';
-  }
-}
+type Currency = "JPY" | "USD" | "EUR";
 
-class ValidationError {
-  private constructor(private readonly _message: string) {}
-
-  static of(message: string): ValidationError {
-    return new ValidationError(message);
-  }
-
-  get message(): string {
-    return this._message;
-  }
-}
-
-class MoneyAddError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'MoneyAddError';
-  }
-}
-
-class MoneySubtractError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'MoneySubtractError';
-  }
-}
-
-class AssertionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'AssertionError';
-  }
-}
-
-type MoneyProps = {
+type Money = Readonly<{
   amount: number;
-  currency: string;
-};
+  currency: Currency;
+}>;
 
-class Money {
+type NegativeAmountError = Readonly<{ kind: "NegativeAmount"; amount: number }>;
+type CurrencyMismatchError = Readonly<{
+  kind: "CurrencyMismatch";
+  left: Currency;
+  right: Currency;
+}>;
+type InsufficientAmountError = Readonly<{
+  kind: "InsufficientAmount";
+  amount: number;
+  subtrahend: number;
+}>;
 
-  private constructor(
-    private readonly _amount: number,
-    private readonly _currency: string
-  ) {
-    if (this._amount < 0) {
-      throw new IllegalArgumentError("金額は0以上である必要があります");
+const Money = {
+  create: (amount: number, currency: Currency): Result<Money, NegativeAmountError> =>
+    amount >= 0 ? ok({ amount, currency }) : err({ kind: "NegativeAmount", amount }),
+
+  add: (left: Money, right: Money): Result<Money, CurrencyMismatchError> =>
+    left.currency === right.currency
+      ? ok({ amount: left.amount + right.amount, currency: left.currency })
+      : err({ kind: "CurrencyMismatch", left: left.currency, right: right.currency }),
+
+  subtract: (
+    left: Money,
+    right: Money,
+  ): Result<Money, CurrencyMismatchError | InsufficientAmountError> => {
+    if (left.currency !== right.currency) {
+      return err({ kind: "CurrencyMismatch", left: left.currency, right: right.currency });
     }
-    if (!["JPY", "USD", "EUR"].includes(this._currency)) {
-      throw new IllegalArgumentError("サポートされていない通貨です");
+    if (left.amount < right.amount) {
+      return err({
+        kind: "InsufficientAmount",
+        amount: left.amount,
+        subtrahend: right.amount,
+      });
     }
-  }
+    return ok({ amount: left.amount - right.amount, currency: left.currency });
+  },
 
-  static of(props: MoneyProps): Money {
-    return new Money(props.amount, props.currency);
-  }
+  equals: (left: Money, right: Money): boolean =>
+    left.amount === right.amount && left.currency === right.currency,
 
-  static validate(props: MoneyProps): E.Either<ValidationError, Money> {
-    try {
-      return E.right(Money.of(props));
-    } catch (e: unknown) {
-      if (e instanceof IllegalArgumentError) {
-        return E.left(ValidationError.of(e.message));
-      }
-      throw new AssertionError("不明なエラーが発生しました");
-    }
-  }
-
-  private copy(props: Partial<MoneyProps>): Money {
-    return Money.of({
-      amount: props.amount ?? this._amount,
-      currency: props.currency ?? this._currency
-    });
-  }
-
-  add(other: Money): E.Either<MoneyAddError, Money> {
-    if (this._currency !== other._currency) {
-      return E.left(new MoneyAddError("通貨が異なる金額は加算できません"));
-    }
-    return E.right(this.copy({ amount: this._amount + other._amount }));
-  }
-
-  subtract(other: Money): E.Either<MoneySubtractError, Money> {
-    if (this._currency !== other._currency) {
-      return E.left(new MoneySubtractError("通貨が異なる金額は減算できません"));
-    }
-    if ((this._amount - other._amount) < 0) {
-      return E.left(new MoneySubtractError("金額が負になるため減算できません"));
-    }
-    return E.right(this.copy({ amount: this._amount - other._amount }));
-  }
-
-  get breachEncapsulationOfAmount(): number {
-    return this._amount;
-  }
-
-  get breachEncapsulationOfCurrency(): string {
-    return this._currency;
-  }
-
-  equals(other: Money): boolean {
-    return this._amount === other._amount && this._currency === other._currency;
-  }
-
-  toString(): string {
-    return `${this._amount} ${this._currency}`;
-  }
-}
+  format: (money: Money): string => `${money.amount} ${money.currency}`,
+} as const;
 ```
+
+単一のプリミティブ値をラップする値オブジェクト（`Email`, `UserId` 等）は、
+バリデーションライブラリの brand 機能で実装する（`domain-primitives-and-always-valid`
+スキル参照）。
 
 ## エンティティと集約
 
@@ -153,163 +98,115 @@ class Money {
     - 1つの集約ルートと複数の子エンティティや値オブジェクトから構成
     - 外部からは集約ルートを通じてのみアクセス可能
 
+ライフサイクル（状態）は判別可能ユニオンで表現し、状態遷移は新しいオブジェクトを返す
+純粋関数として実装する。引数型が遷移元の状態を制約するため、「確定済み注文への商品追加」
+のような不正な操作はコンパイルエラーになる。
+
 ```typescript
-type OrderProps = {
+type DraftOrder = Readonly<{
+  kind: "DraftOrder";
   id: OrderId;
-  orderItems: OrderItems;
-  status: OrderStatus;
-};
+  orderItems: ReadonlyArray<OrderItem>;
+}>;
 
-class Order {
+type ConfirmedOrder = Readonly<{
+  kind: "ConfirmedOrder";
+  id: OrderId;
+  orderItems: ReadonlyArray<OrderItem>;
+  confirmedAt: Date;
+}>;
 
-  private constructor(
-    private readonly _id: OrderId,
-    private readonly _status: OrderStatus,
-    private readonly _orderItems: OrderItems
-  ) {}
+type Order = DraftOrder | ConfirmedOrder;
 
-  static create(props: Pick<OrderProps, "id"> & Partial<OrderProps>): Order {
-    return new Order(
-      props.id,
-      props.status ?? OrderStatus.DRAFT,
-      props.orderItems ?? OrderItems.empty()
-    );
-  }
+type EmptyOrderError = Readonly<{ kind: "EmptyOrder"; orderId: OrderId }>;
 
-  addOrderItem(props: { product: ProductId; quantity: Quantity; unitPrice: Money }): E.Either<AddOrderItemError, Order> {
-    if (this._status !== OrderStatus.DRAFT) {
-      return E.left(new AddOrderItemError("注文確定後は商品を追加できません"));
-    }
-    const orderItem = OrderItem.create(props.product, props.quantity, props.unitPrice);
-    const newOrderItems = this._orderItems.add(orderItem);
-    return E.right(this.copy({ orderItems: newOrderItems }));
-  }
+const Order = {
+  create: (id: OrderId): DraftOrder => ({
+    kind: "DraftOrder",
+    id,
+    orderItems: [],
+  }),
 
-  confirm(): E.Either<OrderConfirmationError, Order> {
-    if (this._orderItems.isEmpty()) {
-      return E.left(new OrderConfirmationError("注文に商品が含まれていません"));
-    }
-    if (this._status !== OrderStatus.DRAFT) {
-      return E.left(new OrderConfirmationError("すでに確定済みの注文です"));
-    }
-    return E.right(this.copy({ status: OrderStatus.CONFIRMED }));
-  }
+  // 引数型 DraftOrder が「確定前のみ追加可能」を保証する（実行時チェック不要）
+  addOrderItem: (
+    order: DraftOrder,
+    item: Readonly<{ productId: ProductId; quantity: Quantity; unitPrice: Money }>,
+  ): DraftOrder => ({
+    ...order,
+    orderItems: [...order.orderItems, OrderItem.create(item)],
+  }),
 
-  equals(other: Order): boolean {
-    return this._id.equals(other._id) &&
-           this._status === other._status &&
-           this._orderItems.equals(other._orderItems);
-  }
+  confirm: (order: DraftOrder, now: Date): Result<ConfirmedOrder, EmptyOrderError> =>
+    order.orderItems.length > 0
+      ? ok({
+          kind: "ConfirmedOrder",
+          id: order.id,
+          orderItems: order.orderItems,
+          confirmedAt: now,
+        })
+      : err({ kind: "EmptyOrder", orderId: order.id }),
 
-  private copy(props: Partial<OrderProps>): Order {
-    return new Order(
-      props.id ?? this._id,
-      props.status ?? this._status,
-      props.orderItems ?? this._orderItems
-    );
-  }
-
-  sameIdentityAs(other: Order): boolean {
-    return this._id.equals(other._id);
-  }
-
-  get breachEncapsulationOfId(): OrderId {
-    return this._id;
-  }
-
-  get breachEncapsulationOfStatus(): OrderStatus {
-    return this._status;
-  }
-
-  get breachEncapsulationOfOrderItems(): OrderItems {
-    return this._orderItems;
-  }
-}
+  // エンティティの同一性はIDで判断する
+  sameIdentityAs: (left: Order, right: Order): boolean => left.id === right.id,
+} as const;
 ```
 
 ## ドメインサービス
 
-複数のエンティティや値オブジェクトにまたがる操作はドメインサービスとして実装します：
+複数のエンティティや値オブジェクトにまたがる操作はドメインサービスとして実装します。
+関数名はユビキタス言語に対応させ、純粋関数として定義する。
 
 ```typescript
 // エンティティ例: 口座（入出金はエンティティの責務）
-class BankAccount {
-  private constructor(
-    private readonly _id: BankAccountId,
-    private readonly _balance: Money
-  ) {}
+type BankAccount = Readonly<{
+  kind: "BankAccount";
+  id: BankAccountId;
+  balance: Money;
+}>;
 
-  deposit(amount: Money): E.Either<BankAccountDepositError, BankAccount> {
-    const result = this._balance.add(amount);
-    if (E.isLeft(result)) {
-      return E.left(new BankAccountDepositError(result.left.message));
-    }
-    return E.right(this.copy({ balance: result.right }));
-  }
+const BankAccount = {
+  deposit: (
+    account: BankAccount,
+    amount: Money,
+  ): Result<BankAccount, CurrencyMismatchError> =>
+    Money.add(account.balance, amount).map((balance) => ({ ...account, balance })),
 
-  withdraw(amount: Money): E.Either<BankAccountWithdrawalError, BankAccount> {
-    const result = this._balance.subtract(amount);
-    if (E.isLeft(result)) {
-      return E.left(new BankAccountWithdrawalError(result.left.message));
-    }
-    return E.right(this.copy({ balance: result.right }));
-  }
+  withdraw: (
+    account: BankAccount,
+    amount: Money,
+  ): Result<BankAccount, CurrencyMismatchError | InsufficientAmountError> =>
+    Money.subtract(account.balance, amount).map((balance) => ({ ...account, balance })),
+} as const;
 
-  private copy(props: { balance?: Money }): BankAccount {
-    return new BankAccount(
-      this._id,
-      props.balance ?? this._balance
-    );
-  }
-}
+// ドメインサービスの例: 口座間送金（2つの口座にまたがる操作）
+type TransferError = Readonly<{
+  kind: "TransferError";
+  fromId: BankAccountId;
+  toId: BankAccountId;
+  cause: CurrencyMismatchError | InsufficientAmountError;
+}>;
 
-// ドメインサービスの例
-// クラス名やメソッド名はユビキタス言語に対応すること
-class BankAccountTransfer {
-  static transfer(
-    from: BankAccount,
-    to: BankAccount,
-    amount: Money
-  ): E.Either<BankAccountTransferError, [BankAccount, BankAccount]> {
-    const newFromResult = from.withdraw(amount);
-    if (E.isLeft(newFromResult)) {
-      return E.left(new BankAccountTransferError(
-        `残高不足または出金元口座でのエラー: ${newFromResult.left.message}`
-      ));
-    }
-    const newToResult = to.deposit(amount);
-    if (E.isLeft(newToResult)) {
-      return E.left(new BankAccountTransferError(
-        `入金先口座でのエラー: ${newToResult.left.message}`
-      ));
-    }
-    return E.right([newFromResult.right, newToResult.right]);
-  }
-}
-```
-
-```typescript
-// グローバル関数として定義してもよい
-function bankAccountTransfer(
+const bankAccountTransfer = (
   from: BankAccount,
   to: BankAccount,
-  amount: Money
-): E.Either<BankAccountTransferError, [BankAccount, BankAccount]> {
-  const newFromResult = from.withdraw(amount);
-  if (E.isLeft(newFromResult)) {
-    return E.left(new BankAccountTransferError(
-      `残高不足または出金元口座でのエラー: ${newFromResult.left.message}`
-    ));
-  }
-  const newToResult = to.deposit(amount);
-  if (E.isLeft(newToResult)) {
-    return E.left(new BankAccountTransferError(
-      `入金先口座でのエラー: ${newToResult.left.message}`
-    ));
-  }
-  return E.right([newFromResult.right, newToResult.right]);
-}
+  amount: Money,
+): Result<readonly [BankAccount, BankAccount], TransferError> =>
+  BankAccount.withdraw(from, amount)
+    .andThen((newFrom) =>
+      BankAccount.deposit(to, amount).map(
+        (newTo) => [newFrom, newTo] as const,
+      ),
+    )
+    .mapErr((cause) => ({
+      kind: "TransferError",
+      fromId: from.id,
+      toId: to.id,
+      cause,
+    }));
 ```
+
+エラーには原因（`cause`）を型付きフィールドとして保持させ、呼び出し側が文字列パース
+なしで分岐できるようにする。
 
 ## 関連スキル（併読推奨）
 このスキルを使用する際は、以下のスキルも併せて参照すること：

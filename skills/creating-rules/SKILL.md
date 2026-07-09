@@ -36,7 +36,7 @@ paths: src/**/*.ts
 # TypeScript Guidelines
 
 - strict モードを使用する
-- オブジェクト形状には type より interface を優先
+- オブジェクト形状には interface より type を優先（declaration merging を防ぐ）
 - エクスポートされる関数には明示的な戻り値型を指定
 ```
 

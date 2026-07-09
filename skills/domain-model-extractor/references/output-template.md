@@ -1,15 +1,15 @@
 # Output Template
 
-ドメインモデル提案の出力テンプレート。擬似コード付きMarkdown形式。
+ドメインモデル提案の出力テンプレート。TypeScriptスケルトンコード付きMarkdown形式。
 
 ## 目次
 
 - [全体構成](#全体構成) - ドキュメント全体のMarkdown構造
-- [擬似コードの記法規約](#擬似コードの記法規約) - Aggregate/Entity/ValueObject等の記法
+- [スケルトンコードの記法規約](#スケルトンコードの記法規約) - 集約/エンティティ/値オブジェクト等の記法
 
 ## 全体構成
 
-```markdown
+````markdown
 # ドメインモデル提案: {コンテキスト名}
 
 ## 概要
@@ -26,52 +26,50 @@
 **整合性境界**: {何を一貫性のある単位として守るか}
 **根拠**: {既存コードのどこからこの集約を導出したか}
 
-```pseudo
-Aggregate {集約名} {
-  // === Identity ===
-  id: {集約名}Id
+```typescript
+// === 状態ごとの型（判別可能ユニオン） ===
+type Active{集約名} = Readonly<{
+  kind: "Active{集約名}";
+  id: {集約名}Id;              // Identity
+  name: {Name型};              // 値オブジェクト
+  items: ReadonlyArray<{ローカルエンティティ名}>; // ローカルエンティティ
+}>;
 
-  // === Properties (値オブジェクト) ===
-  name: {Name型}
-  status: {Status型}
-  ...
+type {集約名} = Active{集約名} | ...;
 
-  // === Local Entities ===
-  items: List<{ローカルエンティティ名}>
+// === Invariants (不変条件) ===
+// - {不変条件1の説明}
+// - {不変条件2の説明}
 
-  // === Invariants (不変条件) ===
-  // - {不変条件1の説明}
-  // - {不変条件2の説明}
+// === コンパニオンオブジェクト ===
+const {集約名} = {
+  // Smart Constructor（生成時の検証。違反は型付きエラー）
+  create: (params...): Result<Active{集約名}, Create{集約名}Error> => ...,
 
-  // === Factory Method ===
-  static create(params...): {集約名}
-    // {生成時の検証ロジック}
+  // Commands（状態変更。新しいインスタンスを返す純粋関数）
+  changeName: (self: Active{集約名}, newName: {Name型}): Active{集約名} => ...,
+  addItem: (
+    self: Active{集約名},
+    item: {ローカルエンティティ名},
+  ): Result<Active{集約名}, AddItemError> => ..., // 不変条件チェック
 
-  // === Commands (状態変更) ===
-  changeName(newName: Name): {集約名}
-    // {事前条件}
-    // {処理}
-    // returns 新しいインスタンス
-
-  addItem(item: {ローカルエンティティ名}): {集約名}
-    // {不変条件チェック}
-    // returns 新しいインスタンス
-
-  // === Queries (状態参照) ===
-  isActive(): Boolean
-  totalAmount(): Money
-}
+  // Queries（状態参照）
+  isActive: (self: {集約名}) => self.kind === "Active{集約名}",
+  totalAmount: (self: {集約名}): Money => ...,
+} as const;
 ```
 
 #### ローカルエンティティ: {ローカルエンティティ名}
 
-```pseudo
-Entity {ローカルエンティティ名} {
-  id: {ローカルエンティティ名}Id
+```typescript
+type {ローカルエンティティ名} = Readonly<{
+  id: {ローカルエンティティ名}Id; // 集約内でのみ一意
   // properties...
+}>;
 
+const {ローカルエンティティ名} = {
   // methods...
-}
+} as const;
 ```
 
 ---
@@ -83,18 +81,20 @@ Entity {ローカルエンティティ名} {
 **由来**: {既存コードのどのフィールド/概念から導出したか}
 **制約**: {検証ルール}
 
-```pseudo
-ValueObject {値オブジェクト名} {
-  // === Fields ===
-  value: {基底型}
+```typescript
+// Branded Type + スキーマによる構築時検証
+export const {値オブジェクト名}Brand = Symbol();
+const {値オブジェクト名}Schema = z
+  .{基底型}()
+  .{検証ルール}
+  .brand<typeof {値オブジェクト名}Brand>();
+export type {値オブジェクト名} = z.infer<typeof {値オブジェクト名}Schema>;
 
-  // === Validation ===
-  static create(raw: {基底型}): Result<{値オブジェクト名}, Error>
-    // {検証ルール}
-
-  // === Behavior ===
-  // {ドメイン固有の操作}
-}
+export const {値オブジェクト名} = {
+  schema: {値オブジェクト名}Schema,
+  parse: (raw: {基底型}) => {値オブジェクト名}Schema.safeParse(raw),
+  // Behavior: {ドメイン固有の操作}
+} as const;
 ```
 
 ---
@@ -106,11 +106,10 @@ ValueObject {値オブジェクト名} {
 **責務**: {一文で説明}
 **根拠**: {なぜエンティティ/値オブジェクトに属さないか}
 
-```pseudo
-DomainService {ドメインサービス名} {
-  execute(param1: Type1, param2: Type2): ResultType
-    // {処理の概要}
-}
+```typescript
+const {ドメインサービス名} = (param1: Type1, param2: Type2): ResultType => {
+  // {処理の概要}
+};
 ```
 
 ---
@@ -128,17 +127,16 @@ DomainService {ドメインサービス名} {
 | 既存コード | 提案するドメインモデル | 分類 |
 |-----------|----------------------|------|
 | {既存クラス/テーブル} | {提案モデル} | 集約/エンティティ/VO/サービス |
-```
+````
 
-## 擬似コードの記法規約
+## スケルトンコードの記法規約
 
 | 記法 | 意味 |
 |------|------|
-| `Aggregate` | 集約ルート |
-| `Entity` | ローカルエンティティ |
-| `ValueObject` | 値オブジェクト |
-| `DomainService` | ドメインサービス |
-| `static create(...)` | ファクトリメソッド（Smart Constructor） |
-| `Result<T, E>` | 成功/失敗を表す型 |
-| `List<T>` | コレクション |
-| returns 新しいインスタンス | 不変性（既存を変更せず新規作成） |
+| `kind` 判別子付きの `Readonly<>` 型 | 集約・エンティティの状態表現 |
+| コンパニオンオブジェクト（型と同名の `const`） | 関連する関数の集約 |
+| Branded Type + スキーマ | 値オブジェクト（構築時検証） |
+| `create: (...) => Result<T, E>` | Smart Constructor（生成時の検証） |
+| `Result<T, E>` | 成功/失敗を表す型（例外を投げない） |
+| `ReadonlyArray<T>` | 不変コレクション |
+| 新しいインスタンスを返す純粋関数 | 不変性（既存を変更せず新規作成） |

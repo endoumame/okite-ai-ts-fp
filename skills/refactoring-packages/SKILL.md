@@ -75,12 +75,12 @@ description: >-
 ### 分析
 ```
 auth/
-├── mod.rs (800行) ← 神モジュール検出
-├── jwt.rs
-├── oauth.rs
-└── session.rs
+├── index.ts (800行) ← 神モジュール検出
+├── jwt.ts
+├── oauth.ts
+└── session.ts
 
-問題: mod.rsに認証ロジック、ミドルウェア、エラー型が混在
+問題: index.tsに認証ロジック、ミドルウェア、エラー型が混在
 ```
 
 ### 出力
@@ -88,28 +88,28 @@ auth/
 # パッケージ構造分析レポート
 
 ## 検出された問題
-1. **神モジュール**: auth/mod.rs (800行、3責務)
+1. **神モジュール**: auth/index.ts (800行、3責務)
 
 ## 改善提案
 ### 提案1: 責務分離
-- Before: auth/mod.rs に全ロジック
+- Before: auth/index.ts に全ロジック
 - After:
-  - auth/core.rs (認証ロジック)
-  - auth/middleware.rs (ミドルウェア)
-  - auth/error.rs (エラー型)
+  - auth/core.ts (認証ロジック)
+  - auth/middleware.ts (ミドルウェア)
+  - auth/auth-error.ts (エラー型)
 - 理由: 単一責任の原則適用、変更影響範囲の限定
 
 ## 移行計画
 ### Phase 1: 準備
 - [ ] 既存テストの確認
 ### Phase 2: 分割
-- [ ] auth/core.rs 作成、ロジック移動
-- [ ] auth/middleware.rs 作成
-- [ ] auth/error.rs 作成
-- [ ] mod.rs を再エクスポートのみに
+- [ ] auth/core.ts 作成、ロジック移動
+- [ ] auth/middleware.ts 作成
+- [ ] auth/auth-error.ts 作成
+- [ ] index.ts を再エクスポートのみに
 ### Phase 3: 検証
-- [ ] cargo test
-- [ ] cargo clippy
+- [ ] npm test（またはプロジェクトのテストコマンド）
+- [ ] tsc --noEmit / ESLint
 ```
 
 ## 関連スキル（併読推奨）

@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "ECサイトの注文(Order)集約をTypeScriptで設計してください。注文には商品明細(OrderItem)、配送先住所(ShippingAddress)、支払い方法(PaymentMethod)が含まれます。顧客は別の集約として扱ってください。",
-      "expected_output": "不変な集約ルートとしてOrderクラスが設計され、CustomerはIDで参照、不変条件が検証され、ドメインイベントが発行される設計",
+      "expected_output": "不変な集約ルートとしてOrder型（判別可能ユニオン + コンパニオンオブジェクト）が設計され、CustomerはIDで参照、不変条件が検証され、ドメインイベントが発行される設計",
       "files": [],
       "assertions": [
         {"id": "immutable-design", "text": "集約が不変(Immutable)として設計されている（状態変更時に新しいインスタンスを返す）"},
         {"id": "id-reference-only", "text": "Customer集約をIDのみで参照している（直接参照していない）"},
-        {"id": "invariant-validation", "text": "コンストラクタまたはファクトリメソッドで不変条件を検証している"},
-        {"id": "complete-constructor", "text": "完全コンストラクタパターン（すべての状態を初期化）を使用している"},
+        {"id": "invariant-validation", "text": "スマートコンストラクタまたは遷移関数で不変条件を検証している"},
+        {"id": "complete-constructor", "text": "スマートコンストラクタ（create/parse）ですべての状態を初期化している"},
         {"id": "domain-events", "text": "ドメインイベントの発行機構がある"},
         {"id": "value-objects-used", "text": "ShippingAddressやPaymentMethodが値オブジェクトとして設計されている"}
       ]

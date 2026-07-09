@@ -6,7 +6,7 @@ description: >-
   制度化、互換層の局所化（Adapter/Strangler Fig）、契約テスト（CDC）による互換性検証、
   AI生成コードの互換性ゲート設計を含む。コードレビュー、API設計、リファクタリング、
   レガシー移行時に互換性起因の技術的負債を防ぐために使用。
-  対象言語: 言語非依存（Java, TypeScript, Go, Python, Rust等すべて）。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「後方互換性を保ちたい」「非推奨APIをどうする」「互換層が増えてきた」
   「レガシー移行の戦略」「API設計レビュー」「互換性のためのコードが多い」
   「deprecation policyを作りたい」「破壊的変更の管理」といった互換性管理関連リクエストで起動。
@@ -116,24 +116,22 @@ description: >-
 
 ```typescript
 // ❌ 散在: あちこちでバージョン分岐
-function processOrder(order: Order) {
+const processOrder = (order: Order) => {
   if (order.apiVersion < 2) {
     // v1の処理...
   } else {
     // v2の処理...
   }
-}
+};
 
 // ✅ 局所化: アダプタで吸収
-interface OrderProcessor { process(order: Order): Result }
+type OrderProcessor = Readonly<{
+  process: (order: Order) => Result<Receipt, ProcessOrderError>;
+}>;
 
-class OrderV1Adapter implements OrderProcessor {
-  constructor(private inner: OrderProcessorV2) {}
-  process(order: OrderV1): Result {
-    const converted = convertV1toV2(order)
-    return this.inner.process(converted)
-  }
-}
+const orderV1Adapter = (inner: OrderProcessorV2): OrderProcessorV1 => ({
+  process: (order) => inner.process(convertV1toV2(order)),
+});
 ```
 
 **Strangler Figパターン**: レガシーを段階的に置換

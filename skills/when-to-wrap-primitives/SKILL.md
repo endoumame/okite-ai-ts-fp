@@ -6,7 +6,7 @@ description: >-
   両極端を避け、投資対効果に基づく合理的な判断基準を提供する。
   Value Objectの定義が文脈（PofEAA/DDD/一般）で異なることによる用語混乱の防止も含む。
   コードレビュー、新規実装、設計議論時にプリミティブ型のラップ判断が必要な場合に使用。
-  対象言語: 言語非依存（Rust, TypeScript, Java, Kotlin, Scala, Go, Python等すべて）。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「この値をラップすべきか」「プリミティブ型のままでいいか」
   「Value Objectにすべきか」「型を作りすぎでは」「Primitive Obsession」
   「ラップしすぎ」「型が多すぎる」「Stringのままでいいか」
@@ -60,8 +60,8 @@ VOの定義論争には立ち入らず、**ラップすることで得られる�
 
 すべてをString/int/floatで表現し、ドメインの制約がコードに表れない。
 
-```
-fn transfer(from: String, to: String, amount: f64)
+```typescript
+const transfer = (from: string, to: string, amount: number) => { ... };
 // fromとtoを取り違えてもコンパイルが通る
 // amountが負でもコンパイルが通る
 // 通貨の概念がない
@@ -77,11 +77,11 @@ fn transfer(from: String, to: String, amount: f64)
 
 すべてのプリミティブ型を機械的にクラスで包み、複雑性だけが増す。
 
-```
-class CustomerFirstName(value: String)
-class CustomerLastName(value: String)
-class ShippingFirstName(value: String)  // CustomerFirstNameと何が違う？
-class ShippingLastName(value: String)   // 同上
+```typescript
+type CustomerFirstName = z.infer<typeof CustomerFirstNameSchema>;
+type CustomerLastName = z.infer<typeof CustomerLastNameSchema>;
+type ShippingFirstName = z.infer<typeof ShippingFirstNameSchema>; // CustomerFirstNameと何が違う？
+type ShippingLastName = z.infer<typeof ShippingLastNameSchema>;   // 同上
 ```
 
 **症状**:
@@ -113,12 +113,12 @@ class ShippingLastName(value: String)   // 同上
 
 同じプリミティブ型の引数が複数並び、取り違えてもコンパイラが検出できないか？
 
-```
-// ❌ userIdとorderIdは両方String。取り違えても気づかない
-fn find_order(user_id: String, order_id: String)
+```typescript
+// ❌ userIdとorderIdは両方string。取り違えても気づかない
+const findOrder = (userId: string, orderId: string) => { ... };
 
-// ✅ 型が異なるのでコンパイラが検出する
-fn find_order(user_id: UserId, order_id: OrderId)
+// ✅ Branded Typeで型が異なるのでコンパイラが検出する
+const findOrder = (userId: UserId, orderId: OrderId) => { ... };
 ```
 
 **特にID型は取り違えの被害が大きい。異なる概念のIDは型で区別すべき。**
@@ -137,12 +137,12 @@ fn find_order(user_id: UserId, order_id: OrderId)
 
 2つ以上の値が常にセットで意味を持つか？
 
-```
+```typescript
 // ❌ 金額と通貨が別々に渡される → 不整合の可能性
-fn price(amount: f64, currency: String)
+const price = (amount: number, currency: string) => { ... };
 
 // ✅ 不可分な値を1つの型にまとめる
-fn price(money: Money)
+const price = (money: Money) => { ... };
 ```
 
 #### 基準5: 利用箇所が複数あるか
@@ -178,77 +178,80 @@ fn price(money: Money)
 
 すべてを「フルスペックの型」にする必要はない。状況に応じて適切な粒度を選ぶ。
 
-### レベル1: 型エイリアス（最軽量）
+### レベル1: Branded Type（最軽量）
 
 不変条件はないが、取り違え防止や可読性向上が目的の場合。
 
 ```typescript
-// TypeScript
-type UserId = string & { readonly __brand: unique symbol };
-type OrderId = string & { readonly __brand: unique symbol };
-```
+// バリデーションライブラリ未導入なら unique symbol パターン
+export const UserIdBrand = Symbol();
+type UserId = string & { readonly [typeof UserIdBrand]: never };
 
-```rust
-// Rust（newtype）
-pub struct UserId(String);
-pub struct OrderId(String);
+export const OrderIdBrand = Symbol();
+type OrderId = string & { readonly [typeof OrderIdBrand]: never };
 ```
 
 **適用場面**: 不変条件なし、取り違え防止が主目的
 
 ### レベル2: 構築時検証付き型
 
-不変条件があり、無効な値のインスタンス化を防ぐ。
+不変条件があり、無効な値のインスタンス化を防ぐ。スキーマの brand 機能で
+「検証済み」を型に刻む（`as` キャスト不要）。
 
-```rust
-pub struct Email(String);
+```typescript
+import { z } from "zod";
 
-impl Email {
-    pub fn new(value: &str) -> Result<Self, EmailError> {
-        if !value.contains('@') || value.len() <= 3 {
-            return Err(EmailError::InvalidFormat);
-        }
-        Ok(Self(value.to_string()))
-    }
-}
+export const EmailBrand = Symbol();
+const EmailSchema = z
+  .string()
+  .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)
+  .brand<typeof EmailBrand>();
+export type Email = z.infer<typeof EmailSchema>;
+
+export const Email = {
+  schema: EmailSchema,
+  parse: (raw: string) => EmailSchema.safeParse(raw),
+} as const;
 ```
 
 **適用場面**: 明確な不変条件がある
 
 ### レベル3: 振る舞いを持つドメイン型
 
-不変条件 + ドメイン操作を集約する。
+不変条件 + ドメイン操作をコンパニオンオブジェクトに集約する。
 
-```rust
-pub struct Money { amount: Decimal, currency: Currency }
+```typescript
+import { ok, err, Result } from "neverthrow";
 
-impl Money {
-    pub fn add(&self, other: &Money) -> Result<Money, MoneyError> {
-        if self.currency != other.currency {
-            return Err(MoneyError::CurrencyMismatch);
-        }
-        Money::new(self.amount + other.amount, self.currency)
-    }
-}
+type Money = Readonly<{ amount: number; currency: Currency }>;
+
+type CurrencyMismatchError = Readonly<{
+  kind: "CurrencyMismatch";
+  left: Currency;
+  right: Currency;
+}>;
+
+const Money = {
+  add: (left: Money, right: Money): Result<Money, CurrencyMismatchError> =>
+    left.currency === right.currency
+      ? ok({ amount: left.amount + right.amount, currency: left.currency })
+      : err({ kind: "CurrencyMismatch", left: left.currency, right: right.currency }),
+} as const;
 ```
 
 **適用場面**: 不変条件 + そこに属すべきドメイン操作がある
 
-## 言語特性による選択肢
+## 実装手段の選択肢
 
-ラップの手段はクラス化だけではない。言語機能に応じて適切な手段を選ぶ。
+ラップの手段は用途に応じて選ぶ。
 
-| 言語 | 軽量な手段 | フルラップ |
-|------|-----------|-----------|
-| Rust | newtype（`struct Foo(T)`） | newtype + impl |
-| TypeScript | Branded Types | class with private constructor |
-| Kotlin | value class | data class |
-| Scala | opaque type / value class | case class |
-| Go | `type Foo string` | struct + コンストラクタ関数 |
-| Java | ー（軽量手段がない） | record / final class |
-| Python | NewType（typing） | dataclass(frozen=True) |
+| 手段 | 用途 |
+|------|------|
+| `unique symbol` Branded Type | 不変条件なし、取り違え防止のみ（バリデーションライブラリ未導入時） |
+| スキーマ brand（zod / valibot / arktype） | 構築時検証 + 取り違え防止 |
+| `Readonly<>` 複合型 + コンパニオンオブジェクト | 複合値・ドメイン操作の集約 |
 
-**原則**: 不変条件がなく取り違え防止だけが目的なら、その言語で最も軽量な手段を使う。
+**原則**: 不変条件がなく取り違え防止だけが目的なら、最も軽量な手段を使う。
 
 ## レビューチェックリスト
 
@@ -293,9 +296,9 @@ impl Money {
 
 | 技法 | 特性 | 例 |
 |------|------|-----|
-| Branded Type / Newtype | 型レベルで区別するが、ランタイム検証なし | Rust: `struct UserId(String)` |
-| Smart Constructor | 構築時に不変条件を検証。無効な値を作れない | `Email::new(s) -> Result<Email, Error>` |
-| 振る舞い付きドメイン型 | 不変条件 + ドメイン操作をカプセル化 | `Money::add(&self, other) -> Result<Money, Error>` |
+| Branded Type | 型レベルで区別するが、ランタイム検証なし | `string & { readonly [typeof UserIdBrand]: never }` |
+| Smart Constructor | 構築時に不変条件を検証。無効な値を作れない | `Email.parse(raw)` が branded な `Email` を返す |
+| 振る舞い付きドメイン型 | 不変条件 + ドメイン操作をコンパニオンオブジェクトに集約 | `Money.add(left, right): Result<Money, CurrencyMismatchError>` |
 
 ### パターンと実装技法の対応
 

@@ -81,7 +81,7 @@ npx skills add j5ik2o/okite-ai@when-to-wrap-primitives
 npx skills add j5ik2o/okite-ai@cqrs-aggregate-modeling
 npx skills add j5ik2o/okite-ai@cqrs-to-event-sourcing
 npx skills add j5ik2o/okite-ai@cqrs-tradeoffs
-npx skills add j5ik2o/okite-ai@pekko-cqrs-es-implementation
+npx skills add j5ik2o/okite-ai@cqrs-es-implementation
 ```
 
 </details>

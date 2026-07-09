@@ -2,8 +2,8 @@
 name: domain-model-extractor
 description: >-
   既存コード（DDDを前提としていない）を分析し、ドメインモデル（集約、ローカルエンティティ、
-  値オブジェクト、ドメインサービス）を擬似コード付きで提案するスキル。プロパティ・メソッド・
-  不変条件・集約境界を含む設計を提案する。対象言語: 言語非依存。
+  値オブジェクト、ドメインサービス）をTypeScriptスケルトンコード付きで提案するスキル。プロパティ・メソッド・
+  不変条件・集約境界を含む設計を提案する。対象言語: TypeScript（サーバーサイド）。
   トリガー：「既存コードからドメインモデルを抽出して」「このコードをDDDで再設計したい」
   「ドメインモデルを提案して」「集約を見つけたい」「DDDに移行したい」
   「既存コードを分析してドメインモデルを作って」「レガシーコードをDDDに」
@@ -12,7 +12,7 @@ description: >-
 
 # Domain Model Extractor
 
-既存の非DDDコードを分析し、DDDのビルディングブロック（集約・ローカルエンティティ・値オブジェクト・ドメインサービス）を擬似コード付きで提案する。
+既存の非DDDコードを分析し、DDDのビルディングブロック（集約・ローカルエンティティ・値オブジェクト・ドメインサービス）をTypeScriptスケルトンコード付きで提案する。
 
 ## 分析ワークフロー
 
@@ -68,9 +68,9 @@ description: >-
 [references/output-template.md](references/output-template.md) のテンプレートに従い、以下を含むMarkdownドキュメントを生成する：
 
 1. 概要（分析対象、発見したモデル数）
-2. 集約ごとのセクション（擬似コード付き）
-3. 値オブジェクト一覧（擬似コード付き）
-4. ドメインサービス一覧（擬似コード付き）
+2. 集約ごとのセクション（TypeScriptスケルトン付き）
+3. 値オブジェクト一覧（TypeScriptスケルトン付き）
+4. ドメインサービス一覧（TypeScriptスケルトン付き）
 5. 集約関連図（テキストベース）
 6. 既存コードとの対応表
 
@@ -78,22 +78,42 @@ description: >-
 
 以下は EC サイトの注文管理コードを分析した場合の出力イメージ（集約1つ分）:
 
-```pseudo
-Aggregate Order {
-  id: OrderId
-  customerId: CustomerId        // 他集約へのID参照
-  items: List<OrderItem>        // ローカルエンティティ
-  status: OrderStatus           // 値オブジェクト
-  shippingAddress: Address      // 値オブジェクト
+```typescript
+// 状態ごとの型（判別可能ユニオン）
+type DraftOrder = Readonly<{
+  kind: "DraftOrder";
+  id: OrderId;
+  customerId: CustomerId;               // 他集約へのID参照
+  items: ReadonlyArray<OrderItem>;      // ローカルエンティティ
+  shippingAddress: Address;             // 値オブジェクト
+}>;
 
-  // Invariants: items は1件以上、合計金額は0より大きい
+type SubmittedOrder = Readonly<{
+  kind: "SubmittedOrder";
+  id: OrderId;
+  customerId: CustomerId;
+  items: ReadonlyArray<OrderItem>;
+  shippingAddress: Address;
+  submittedAt: Date;
+}>;
 
-  static create(customerId, firstItem, address): Order
-  addItem(item: OrderItem): Order       // returns 新しいインスタンス
-  removeItem(itemId: OrderItemId): Order
-  submit(): Order                        // status を Submitted に変更
-  totalAmount(): Money
-}
+type Order = DraftOrder | SubmittedOrder;
+
+// Invariants: items は1件以上、合計金額は0より大きい
+
+const Order = {
+  create: (
+    id: OrderId,
+    customerId: CustomerId,
+    firstItem: OrderItem,
+    address: Address,
+  ): Result<DraftOrder, CreateOrderError> => ...,
+
+  addItem: (order: DraftOrder, item: OrderItem): DraftOrder => ...,       // 新しいインスタンスを返す
+  removeItem: (order: DraftOrder, itemId: OrderItemId): Result<DraftOrder, EmptyOrderError> => ...,
+  submit: (order: DraftOrder, now: Date): SubmittedOrder => ...,          // 引数型が遷移元を制約
+  totalAmount: (order: Order): Money => ...,
+} as const;
 ```
 
 ## 分類判断基準
