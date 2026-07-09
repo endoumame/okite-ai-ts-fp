@@ -1,406 +1,141 @@
-# Law of Demeter - 言語別パターン
+# Law of Demeter - TypeScriptパターン
+
+関数型ドメインモデリング（判別可能ユニオン + コンパニオンオブジェクト）における
+デメテルの法則の適用パターン。委譲は「委譲メソッド」ではなく「コンパニオンオブジェクトの
+委譲関数」として実装する。
 
 ## 目次
 
-1. [Java/Kotlin](#javakotlin)
-2. [TypeScript](#typescript)
-3. [Python](#python)
-4. [Ruby](#ruby)
-5. [Go](#go)
-6. [Rust](#rust)
-7. [Scala](#scala)
-8. [リファクタリング手順](#リファクタリング手順)
+1. [委譲関数の導入](#1-委譲関数の導入)
+2. [条件判定の移動](#2-条件判定の移動)
+3. [引数で渡す](#3-引数で渡す)
+4. [計算責任の移動](#4-計算責任の移動)
+5. [オプショナルチェーンの注意](#5-オプショナルチェーンの注意)
+6. [依存の絞り込み](#6-依存の絞り込み)
+7. [リファクタリング手順](#リファクタリング手順)
 
 ---
 
-## Java/Kotlin
+## 1. 委譲関数の導入
 
-### 委譲メソッドの導入
+```typescript
+// ❌ 違反: 配送先住所を整形するために内部構造を3段掘り下げる
+const shippingLabel = (order: Order): Label =>
+  formatAddress(order.customer.address);
 
-```java
-// ❌ 違反: 配送先住所を取得するために3段の連鎖
-public Label getShippingLabel(Order order) {
-    return order.getCustomer().getAddress().format();
-}
+// ✅ 修正: 各レベルのコンパニオンオブジェクトに委譲関数を追加
+const shippingLabel = (order: Order): Label =>
+  Order.shippingLabel(order);
 
-// ✅ 修正: 目的に応じた委譲メソッド
-public Label getShippingLabel(Order order) {
-    return order.formatShippingAddress();
-}
+const Order = {
+  shippingLabel: (order: Order): Label =>
+    Customer.shippingLabel(order.customer),
+} as const;
 
-// Order
-public Address formatShippingAddress() {
-    return customer.formatShippingAddress();
-}
-
-// Customer
-public Address formatShippingAddress() {
-    return address.format();
-}
+const Customer = {
+  shippingLabel: (customer: Customer): Label =>
+    Address.format(customer.address),
+} as const;
 ```
 
-### 条件判定の移動
+## 2. 条件判定の移動
 
-```kotlin
+```typescript
 // ❌ 違反: 遠いオブジェクトの状態で分岐
-fun canShipToCustomer(order: Order): Boolean {
-    return order.getCustomer().getAddress().getCountry()
-        .isInShippableRegion()
-}
+const canShipToCustomer = (order: Order): boolean =>
+  Country.isInShippableRegion(order.customer.address.country);
 
-// ✅ 修正: 各オブジェクトに判定を持たせる
-fun canShipToCustomer(order: Order): Boolean {
-    return order.isShippable()
-}
+// ✅ 修正: 各レベルのコンパニオンオブジェクトに判定を持たせる
+const canShipToCustomer = (order: Order): boolean =>
+  Order.isShippable(order);
 
-// Order
-fun isShippable(): Boolean = customer.isInShippableRegion()
+const Order = {
+  isShippable: (order: Order): boolean =>
+    Customer.isInShippableRegion(order.customer),
+} as const;
 
-// Customer
-fun isInShippableRegion(): Boolean = address.isInShippableRegion()
+const Customer = {
+  isInShippableRegion: (customer: Customer): boolean =>
+    Address.isInShippableRegion(customer.address),
+} as const;
 
-// Address
-fun isInShippableRegion(): Boolean = country.isShippable()
+const Address = {
+  isInShippableRegion: (address: Address): boolean =>
+    Country.isShippable(address.country),
+} as const;
 ```
 
-### 引数で渡す
-
-```java
-// ❌ 違反: サービスが内部構造を掘り下げる
-public void sendReceipt(Order order) {
-    EmailSender sender = order.getCustomer()
-        .getNotificationPreferences()
-        .getEmailSender();
-    sender.send(order.toReceipt());
-}
-
-// ✅ 修正: 必要なものを引数で受け取る
-public void sendReceipt(Order order, EmailSender sender) {
-    sender.send(order.toReceipt());
-}
-```
-
----
-
-## TypeScript
-
-### 委譲メソッドの導入
+## 3. 引数で渡す
 
 ```typescript
-// ❌ 違反
-function getDisplayName(comment: Comment): Name {
-  return comment.getAuthor().getProfile().getDisplayName();
-}
+// ❌ 違反: ユースケースが内部構造を掘り下げて依存を取り出す
+const sendReceipt = (order: Order) => {
+  const sender = order.customer.notificationPreferences.emailSender;
+  return sender.send(Order.toReceipt(order));
+};
 
-// ✅ 修正
-function getDisplayName(comment: Comment): Name {
-  return comment.getAuthorDisplayName();
-}
-
-// Comment
-class Comment {
-  getAuthorDisplayName(): Name {
-    return this.author.getDisplayName();
-  }
-}
-
-// Author
-class Author {
-  getDisplayName(): Name {
-    return this.profile.displayName;
-  }
-}
+// ✅ 修正: 必要な依存を引数で受け取る（ユースケース層でのDI）
+const sendReceipt = (order: Order, sender: EmailSender) =>
+  sender.send(Order.toReceipt(order));
 ```
 
-### イベント/コールバックで分離
+## 4. 計算責任の移動
 
 ```typescript
-// ❌ 違反: UIコンポーネントがモデルの内部を探索
-function renderOrderSummary(order: Order) {
-  const discount = order.getCustomer().getMembership().getDiscountRate();
-  return applyDiscount(order.getTotal(), discount);
-}
+// ❌ 違反: 呼び出し側がモデルの内部を探索して計算
+const orderSummaryTotal = (order: Order): number => {
+  const rate = order.customer.membership.discountRate;
+  return order.total * (1 - rate);
+};
 
-// ✅ 修正: 計算責任をモデルに移動
-function renderOrderSummary(order: Order) {
-  return order.calculateDiscountedTotal();
-}
+// ✅ 修正: 計算責任をコンパニオンオブジェクトに移動
+const orderSummaryTotal = (order: Order): number =>
+  Order.discountedTotal(order);
 
-// Order
-class Order {
-  calculateDiscountedTotal(): Total {
-    const rate = this.customer.getDiscountRate();
-    return this.total * (1 - rate);
-  }
-}
+const Order = {
+  discountedTotal: (order: Order): number =>
+    order.total * (1 - Customer.discountRate(order.customer)),
+} as const;
 ```
 
-### オプショナルチェーンの注意
+## 5. オプショナルチェーンの注意
 
 ```typescript
-// ❌ 注意: オプショナルチェーンはNPEを防ぐが、LoD違反は残る
+// ❌ 注意: オプショナルチェーンは実行時エラーを防ぐが、LoD違反は残る
 const city = user?.address?.city;
 
-// ✅ 修正: 委譲メソッドを提供
-const city = user?.getCity();
+// ✅ 修正: 委譲関数で構造を隠蔽（さらに良いのは「未登録」を状態としてモデリング）
+const city = User.city(user);
 
-// User
-class User {
-  getCity(): City | undefined {
-    return this.address?.city;
-  }
-}
+const User = {
+  city: (user: User): City | undefined => user.address?.city,
+} as const;
 ```
 
----
+`undefined` の分岐が呼び出し側に散在する場合は、tell-dont-ask スキルの
+「値なしの状態モデリング」（判別可能ユニオンで未登録状態を表現）を適用する。
 
-## Python
+## 6. 依存の絞り込み
 
-### 委譲メソッドの導入
+関数が構造全体を受け取って内部を掘り下げるのではなく、必要な部分だけを型で要求する。
 
-```python
-# ❌ 違反
-def get_manager_email(employee):
-    return employee.get_department().get_manager().get_email()
-
-# ✅ 修正
-def get_manager_email(employee):
-    return employee.get_manager_email()
-
-# Employee
-class Employee:
-    def get_manager_email(self) -> Email:
-        return self._department.get_manager_email()
-
-# Department
-class Department:
-    def get_manager_email(self) -> Email:
-        return self._manager.email
-```
-
-### プロパティでの委譲
-
-```python
-# ❌ 違反
-tax_rate = order.customer.address.country.tax_rate
-
-# ✅ 修正
-tax_rate = order.applicable_tax_rate
-
-# Order
-class Order:
-    @property
-    def applicable_tax_rate(self) -> TaxRate:
-        return self._customer.tax_rate
-
-# Customer
-class Customer:
-    @property
-    def tax_rate(self) -> TaxRate:
-        return self._address.tax_rate
-
-# Address
-class Address:
-    @property
-    def tax_rate(self) -> TaxRate:
-        return self._country.tax_rate
-```
-
----
-
-## Ruby
-
-### 委譲メソッドの導入
-
-```ruby
-# ❌ 違反
-def shipping_cost(order)
-  order.customer.address.country.shipping_rate * order.weight
-end
-
-# ✅ 修正
-def shipping_cost(order)
-  order.calculate_shipping_cost
-end
-
-# Order
-class Order
-  def calculate_shipping_cost
-    customer.shipping_rate * weight
-  end
-end
-
-# Customer
-class Customer
-  def shipping_rate
-    address.shipping_rate
-  end
-end
-```
-
-### delegate メソッドの活用
-
-```ruby
-# ✅ Rails の delegate を活用
-class Order < ApplicationRecord
-  belongs_to :customer
-  delegate :shipping_rate, to: :customer, prefix: true
-end
-
-# order.customer_shipping_rate で呼び出せる
-```
-
----
-
-## Go
-
-### メソッドによる委譲
-
-```go
-// ❌ 違反
-func GetShippingCity(order *Order) City {
-    return order.Customer.Address.City
-}
-
-// ✅ 修正
-func GetShippingCity(order *Order) City {
-    return order.ShippingCity()
-}
-
-// Order
-func (o *Order) ShippingCity() City {
-    return o.customer.ShippingCity()
-}
-
-// Customer
-func (c *Customer) ShippingCity() City {
-    return c.address.City
-}
-```
-
-### インターフェースで依存を制限
-
-```go
+```typescript
 // ❌ 違反: 具象型の内部構造に依存
-func NotifyCustomer(order *Order) error {
-    email := order.Customer.ContactInfo.Email
-    return sendEmail(email, "Order shipped")
-}
+const notifyCustomer = (order: Order): ResultAsync<void, NotifyError> =>
+  sendEmail(order.customer.contactInfo.email, "Order shipped");
 
-// ✅ 修正: 必要な振る舞いだけをインターフェースで定義
-type Notifiable interface {
-    NotificationEmail() Email
-}
+// ✅ 修正: 必要な値だけを関数プロパティ型で要求
+type NotificationTarget = Readonly<{
+  notificationEmail: Email;
+}>;
 
-func NotifyCustomer(target Notifiable) error {
-    return sendEmail(target.NotificationEmail(), "Order shipped")
-}
+const notifyCustomer = (
+  target: NotificationTarget,
+): ResultAsync<void, NotifyError> =>
+  sendEmail(target.notificationEmail, "Order shipped");
 
-func (o *Order) NotificationEmail() Email {
-    return o.customer.NotificationEmail()
-}
-```
-
----
-
-## Rust
-
-### メソッドによる委譲
-
-```rust
-// ❌ 違反
-fn get_shipping_city(order: &Order) -> &City {
-    &order.customer().address().city()
-}
-
-// ✅ 修正
-fn get_shipping_city(order: &Order) -> &City {
-    order.shipping_city()
-}
-
-// Order
-impl Order {
-    pub fn shipping_city(&self) -> &City {
-        self.customer.shipping_city()
-    }
-}
-
-// Customer
-impl Customer {
-    pub fn shipping_city(&self) -> &City {
-        self.address.city()
-    }
-}
-```
-
-### トレイトで依存を制限
-
-```rust
-// ❌ 違反: 具象型の内部構造に依存
-fn calculate_tax(order: &Order) -> Tax {
-    let rate = order.customer().address().country().tax_rate();
-    order.total() * rate
-}
-
-// ✅ 修正: トレイトで必要な振る舞いだけ要求
-trait Taxable {
-    fn tax_rate(&self) -> TaxRate;
-    fn taxable_amount(&self) -> Amount;
-
-    fn calculate_tax(&self) -> Tax {
-        self.taxable_amount() * self.tax_rate()
-    }
-}
-
-impl Taxable for Order {
-    fn tax_rate(&self) -> TaxRate {
-        self.customer.tax_rate()
-    }
-
-    fn taxable_amount(&self) -> Amount {
-        self.total
-    }
-}
-```
-
----
-
-## Scala
-
-### 委譲メソッドの導入
-
-```scala
-// ❌ 違反
-def shippingCity(order: Order): City =
-  order.customer.address.city
-
-// ✅ 修正
-def shippingCity(order: Order): City =
-  order.shippingCity
-
-// Order
-case class Order(customer: Customer) {
-  def shippingCity: City = customer.shippingCity
-}
-
-// Customer
-case class Customer(address: Address) {
-  def shippingCity: City = address.city
-}
-```
-
-### 型クラスで依存を制限
-
-```scala
-// ✅ 型クラスで必要な振る舞いだけを抽象化
-trait HasShippingInfo[A] {
-  extension (a: A) def shippingCity: City
-}
-
-given HasShippingInfo[Order] with {
-  extension (o: Order) def shippingCity: City =
-    o.customer.shippingCity
-}
+// 呼び出し側で必要な値だけを組み立てる
+const target = { notificationEmail: Order.notificationEmail(order) } as const;
 ```
 
 ---
@@ -411,28 +146,27 @@ given HasShippingInfo[Order] with {
 
 ```
 検索対象:
-- ドット連鎖が2段以上のメソッド呼び出し（a.b().c()）
-- getter連鎖（a.getB().getC()）
-- フィールドアクセス連鎖（a.b.c.d）
+- ドット連鎖が2段以上のプロパティ参照（a.b.c）
+- プロパティ連鎖の末尾での操作・分岐（a.b.c.doX(), if (a.b.c === ...)）
 ```
 
 ### Step 2: 例外の除外
 
 ```
 以下は違反ではない:
-- 流暢API / ビルダーパターン（同一オブジェクトを返す）
-- ストリーム / コレクション操作
-- DTO / Value Object のフィールドアクセス
+- Result型パイプライン（.andThen().map()）などの流暢API
+- 配列のコレクション操作（filter/map/reduce）
+- DTO のフィールドアクセス
 - 標準ライブラリの同一型メソッドチェーン
 ```
 
-### Step 3: 委譲メソッドの設計
+### Step 3: 委譲関数の設計
 
 ```
 問い:
 1. この連鎖は何を達成したいのか？（目的の特定）
-2. 目的を表すメソッド名は何か？（命名）
-3. どのオブジェクトがそのメソッドを持つべきか？（責任の配置）
+2. 目的を表す関数名は何か？（命名）
+3. どのコンパニオンオブジェクトがその関数を持つべきか？（責任の配置）
 4. 中間オブジェクトにも委譲が必要か？（連鎖の分解）
 ```
 
@@ -440,11 +174,10 @@ given HasShippingInfo[Order] with {
 
 ```
 手順:
-1. 最も外側のオブジェクトに目的メソッドを追加
-2. 中間オブジェクトに必要な委譲メソッドを追加
-3. 呼び出し側を新しいメソッドに変更
+1. 最も外側の型のコンパニオンオブジェクトに目的関数を追加
+2. 中間の型のコンパニオンオブジェクトに必要な委譲関数を追加
+3. 呼び出し側を新しい関数に変更
 4. 他に同じ連鎖を使っている箇所を検索・変更
-5. 不要になったgetterの削除を検討
 ```
 
 ### Step 5: 検証
@@ -452,8 +185,8 @@ given HasShippingInfo[Order] with {
 ```
 確認事項:
 - 振る舞いが変わっていないこと
-- 委譲メソッドが過剰でないこと（3個以内が目安）
-- 新しいメソッド名が目的を適切に表していること
+- 委譲関数が過剰でないこと（3個以内が目安）
+- 新しい関数名が目的を適切に表していること
 - テストが通ること
 ```
 
@@ -463,9 +196,8 @@ given HasShippingInfo[Order] with {
 
 | シグナル | 対応 |
 |----------|------|
-| `a.getB().getC()` | 委譲メソッドを `a` に追加 |
-| `a.getB().getC().doD()` | 振る舞いを `a` に移動 |
-| `a.b.c.d` (フィールド直接アクセス) | 委譲プロパティを追加 |
-| `if (a.getB().getC().isX())` | 判定メソッドを `a` に追加 |
-| オプショナルチェーン `a?.b?.c` | 委譲メソッドで隠蔽 |
-| 委譲メソッドが4個以上 | 設計見直し（責務の分割） |
+| `a.b.c` | 委譲関数を `A` のコンパニオンオブジェクトに追加 |
+| `a.b.c.doD()` | 振る舞いを `A` のコンパニオンオブジェクトに移動 |
+| `if (a.b.c === x)` | 判定関数を `A` のコンパニオンオブジェクトに追加 |
+| オプショナルチェーン `a?.b?.c` | 委譲関数で隠蔽、または状態としてモデリング |
+| 委譲関数が4個以上 | 設計見直し（責務の分割） |
