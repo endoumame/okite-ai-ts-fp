@@ -20,35 +20,39 @@ description: >-
 
 同じ層にあると、ドメインモデルがリポジトリを使いやすくなる：
 
-```java
-// ❌ 集約の中でリポジトリを使ってしまう
-class Order {
-  Order withRelatedOrder(OrderId relatedId, OrderRepository repo) {
-    Order related = repo.findById(relatedId);  // ← 同じ層にあるから気軽に使える
-    return this.withAddedRelatedOrder(related);
-  }
-}
+```typescript
+// ❌ 集約の遷移関数の中でリポジトリを使ってしまう
+const Order = {
+  withRelatedOrder: (
+    order: Order,
+    relatedId: OrderId,
+    repo: OrderRepository, // ← 同じ層にあるから気軽に渡してしまう
+  ): ResultAsync<Order, RepositoryError> =>
+    repo
+      .findById(relatedId)
+      .map((related) => ({ ...order, relatedOrders: [...order.relatedOrders, related] })),
+} as const;
 ```
 
-```java
+```typescript
 // ❌ ドメインサービスがリポジトリだらけになる
-class OrderDomainService {
-  private OrderRepository orderRepo;
-  private CustomerRepository customerRepo;
-  private ProductRepository productRepo;
-  private InventoryRepository inventoryRepo;
+const orderPricing = (
+  orderRepo: OrderRepository,
+  customerRepo: CustomerRepository,
+  productRepo: ProductRepository,
+  inventoryRepo: InventoryRepository,
   // リポジトリの注入が増え続ける
-}
+) => ({ ... });
 ```
 
 ### ドメインが「永続化」を知ってしまう
 
-```java
+```typescript
 // ドメイン層にこれがあるということは...
-interface OrderRepository {
-  void save(Order order);      // ← 「保存」という概念を知っている
-  Order findById(OrderId id);  // ← 「取得」という概念を知っている
-}
+type OrderRepository = Readonly<{
+  store: (order: Order) => ResultAsync<void, RepositoryError>; // ← 「保存」という概念を知っている
+  findById: (id: OrderId) => ResultAsync<Order | undefined, RepositoryError>; // ← 「取得」という概念を知っている
+}>;
 ```
 
 ドメインモデルは**純粋なビジネスルール**だけを持つべき。
@@ -73,23 +77,23 @@ interface OrderRepository {
 
 ### 集約のID参照ルールを自然に守れる
 
-```java
+```typescript
 // ✅ 集約は他の集約をIDで参照
-class Order {
-  private final CustomerId customerId;  // Customer実体ではなくID
-  private final List<ProductId> productIds;
-}
+type Order = Readonly<{
+  kind: "Order";
+  id: OrderId;
+  customerId: CustomerId; // Customer実体ではなくID
+  productIds: ReadonlyArray<ProductId>;
+}>;
 
 // ユースケース層でリポジトリを使って解決
-class PlaceOrderUseCase {
-  private OrderRepository orderRepo;
-  private CustomerRepository customerRepo;
-
-  void execute(PlaceOrderCommand cmd) {
-    Customer customer = customerRepo.findById(cmd.customerId);
-    // ユースケース層で必要なエンティティを取得
-  }
-}
+const placeOrderUseCase =
+  (orderRepo: OrderRepository, customerRepo: CustomerRepository) =>
+  (command: PlaceOrderCommand) =>
+    customerRepo
+      .findById(command.customerId) // ユースケース層で必要な集約を取得
+      .andThen(ensureFound(command.customerId))
+      .map((customer) => /* ... */);
 ```
 
 ## 検出パターン
@@ -99,8 +103,8 @@ class PlaceOrderUseCase {
 ```
 domain/
   order/
-    Order.java
-    OrderRepository.java  ← ❌ ここにある
+    order.ts
+    order-repository.ts  ← ❌ ここにある
 ```
 
 ### インターフェースアダプタ層にリポジトリインターフェースがある兆候
@@ -108,7 +112,7 @@ domain/
 ```
 interface-adapters/
   repositories/
-    OrderRepository.java  ← ❌ ここにある
+    order-repository.ts  ← ❌ ここにある（インターフェース定義が実装側にある）
 ```
 
 ### 正しい配置
@@ -116,16 +120,16 @@ interface-adapters/
 ```
 domain/
   order/
-    Order.java
-    OrderId.java
+    order.ts       ← type Order + コンパニオンオブジェクト
+    order-id.ts    ← type OrderId + コンパニオンオブジェクト
 
 usecases/  (または application/, interactor/)
   order/
-    OrderRepository.java      ← インターフェース定義
+    order-repository.ts       ← インターフェース定義（type OrderRepository）
 
 interface-adapters/  (または adapters/, infra/)
   repositories/
-    JpaOrderRepository.java   ← 実装
+    pg-order-repository.ts    ← 実装
 ```
 
 ## DDDとの関係

@@ -5,7 +5,7 @@ description: >
   設計判断を支援する。Sagaの誤用検出、ビジネス要件の問い直し、CQRS/ESにおける
   技術的制約の理解、不整合データの許容判断を含む。
   コードレビュー、アーキテクチャ設計、要件分析時に集約間の制約問題に直面した場合に使用。
-  対象言語: 言語非依存。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「集約間の制約チェック」「他の集約の状態を確認したい」「Sagaで制約チェック」
   「ブランドに商品が紐づいているか確認」「集約間のバリデーション」
   「イベントソーシングで逆引き」「集約をまたぐビジネスルール」「CQRS/ESの制約」
@@ -98,21 +98,24 @@ A : B の関係は？
 
 「TaskReportの作成を忘れるとまずい」ならば、両者は独立できない可能性が高い。
 
-```kotlin
+```typescript
 // 1:1なら同一集約に統合
-class Task private constructor(
-    val id: TaskId,
-    val name: TaskName,
-    val report: TaskReport  // 集約内に含める
-) {
-    companion object {
-        fun create(name: TaskName): Task {
-            val id = TaskId.generate()
-            return Task(id, name, TaskReport.create(id))
-            // TaskReport作成忘れが構造的に不可能になる
-        }
-    }
-}
+type Task = Readonly<{
+  kind: "Task";
+  id: TaskId;
+  name: TaskName;
+  report: TaskReport; // 集約内に含める
+}>;
+
+const Task = {
+  create: (id: TaskId, name: TaskName): Task => ({
+    kind: "Task",
+    id,
+    name,
+    report: TaskReport.create(id),
+    // TaskReport作成忘れが構造的に不可能になる
+  }),
+} as const;
 ```
 
 **TaskReportが純粋なクエリ要件なら**、CQRSのリードモデルとして構築すべき。集約ではなくプロジェクションで対応することで、制約チェック自体が不要になる。
@@ -165,23 +168,21 @@ Sagaの誤用:
 
 ### アンチパターン: リードモデルで事前チェック
 
-```kotlin
+```typescript
 // ❌ コマンド側がクエリ側に依存している
-class CreateProductUseCase(
-    private val productRepository: ProductRepository,
-    private val brandReadModelRepository: BrandReadModelRepository, // リードモデルへの依存
-) {
-    fun execute(brandId: BrandId, productName: String) {
-        // ① リードモデルでブランド存在チェック
-        val brandExists = brandReadModelRepository.existsById(brandId)
-        if (!brandExists) throw BrandNotFoundException(brandId)
-
-        // ② 商品作成
-        // ⚠ ①と②の間でブランドが削除される可能性（レース条件）
-        val product = Product.create(brandId, productName)
-        productRepository.store(product)
-    }
-}
+const createProductUseCase =
+  (
+    productStore: ProductStore,
+    brandReadModelDao: BrandReadModelDao, // リードモデルへの依存
+  ) =>
+  (id: ProductId, brandId: BrandId, name: ProductName) =>
+    brandReadModelDao
+      .existsById(brandId) // ① リードモデルでブランド存在チェック
+      .andThen((exists) =>
+        exists ? ok(undefined) : err({ kind: "BrandNotFound", brandId }),
+      )
+      // ⚠ ①と②の間でブランドが削除される可能性（レース条件）
+      .andThen(() => productStore.save(Product.create(id, brandId, name))); // ② 商品作成
 ```
 
 このリードモデル参照は「無いよりまし」程度の位置づけであり、完全な整合性は保証できない。
@@ -192,33 +193,35 @@ class CreateProductUseCase(
 
 **方法1: 集約に直接問い合わせ（アクターモデル）**
 
-```scala
-// Akka/Pekko: 組み込みメッセージで存在確認
-brandActorRef ! Identify(brandId)
-// → ActorIdentity メッセージが返る
-
-// Typed Actor: カスタムメッセージで状態確認
-brandActorRef ! ExistsBrand(brandId, replyTo = self)
+```typescript
+// 集約をアクター/エンティティとして常駐させている場合は、
+// コマンド側のメッセージで存在・状態を確認する
+const reply = await brandEntityRef.ask<ExistsBrandReply>((replyTo) => ({
+  kind: "ExistsBrand",
+  brandId,
+  replyTo,
+}));
 ```
 
 **方法2: リポジトリ/ドメインサービスで参照（参照のみ）**
 
-```kotlin
+```typescript
 // ✅ 他の集約をリポジトリで参照するだけなら許可（更新は不可）
-class CreateProductUseCase(
-    private val productRepository: ProductRepository,
-    private val brandRepository: BrandRepository, // コマンド側のリポジトリ
-) {
-    fun execute(brandId: BrandId, productName: String) {
-        // コマンド側のリポジトリで存在確認（リードモデルではない）
-        val brand = brandRepository.findById(brandId)
-            ?: throw BrandNotFoundException(brandId)
+type BrandNotFoundError = Readonly<{ kind: "BrandNotFound"; brandId: BrandId }>;
 
-        val product = Product.create(brandId, productName)
-        productRepository.store(product)
-        // ※ brandの更新はしない（参照のみ）
-    }
-}
+const createProductUseCase =
+  (
+    productStore: ProductStore,
+    brandResolver: BrandResolver, // コマンド側の読み取りインターフェース
+  ) =>
+  (id: ProductId, brandId: BrandId, name: ProductName) =>
+    brandResolver
+      .findById(brandId) // コマンド側で存在確認（リードモデルではない）
+      .andThen((brand) =>
+        brand !== undefined ? ok(brand) : err({ kind: "BrandNotFound", brandId }),
+      )
+      .andThen(() => productStore.save(Product.create(id, brandId, name)));
+      // ※ brandの更新はしない（参照のみ）
 ```
 
 **注意**: 参照はDDD原則に反しないが、**複数集約の更新を同一トランザクションにすることは不可**。

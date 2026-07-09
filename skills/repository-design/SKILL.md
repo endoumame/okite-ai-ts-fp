@@ -4,7 +4,7 @@ description: >
   DDDにおけるリポジトリの設計ルールとアンチパターンを提供する。集約単位の命名規則、
   CQS（Command Query Separation）に基づくメソッド設計、入出力の型制約をチェックする。
   コードレビュー、新規実装、リファクタリング時にリポジトリ設計の問題を検出する場合に使用。
-  対象言語: 言語非依存（Java, Kotlin, Scala, TypeScript, Go, Rust, Python等すべて）。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「リポジトリの設計をレビュー」「Repository名がおかしい」「findByIdの戻り値」
   「リポジトリがDTOを返している」「テーブル名でリポジトリを作ってしまった」
   「集約単位のリポジトリ」「リポジトリのアンチパターン」「リポジトリのCQS」
@@ -47,117 +47,103 @@ UserRepository
 
 ### 単件・複数件I/O
 
+リポジトリのインターフェースは、関数プロパティ記法の `type` として定義する
+（メソッド記法は双変性により型安全性を損なうため使わない）。
+
 **単件I/O**:
 
-```kotlin
-// Query: 単件取得
-fun findById(id: OrderId): Order?
+```typescript
+type OrderRepository = Readonly<{
+  // Query: 単件取得
+  findById: (id: OrderId) => ResultAsync<Order | undefined, RepositoryError>;
 
-// Command: 単件保存
-fun store(order: Order)
+  // Command: 単件保存
+  store: (order: Order) => ResultAsync<void, RepositoryError>;
+}>;
 ```
 
 **複数件I/O**:
 
-```kotlin
-// Query: 複数件取得
-fun findByIds(ids: List<OrderId>): List<Order>
+```typescript
+type OrderRepository = Readonly<{
+  // Query: 複数件取得
+  findByIds: (ids: ReadonlyArray<OrderId>) => ResultAsync<ReadonlyArray<Order>, RepositoryError>;
 
-// Command: 複数件保存
-fun storeMulti(orders: List<Order>): Int
+  // Command: 複数件保存
+  storeMulti: (orders: ReadonlyArray<Order>) => ResultAsync<void, RepositoryError>;
+}>;
 ```
 
-### 同期・非同期パターン
+### エラー処理パターン
 
-リポジトリは同期型・非同期型いずれでも設計できる。エラーは例外方式またはResult/Either方式を選択する。
+エラーはResult型（`ResultAsync`）で表現するのを基本とする。
 エラー方式の詳細な設計指針は `error-handling` スキルを参照。
 
-**同期型（例外方式）**:
+**ResultAsync方式（推奨）**:
 
-```kotlin
-// Query: 例外でエラーを通知
-fun findById(id: OrderId): Order?
+```typescript
+type OrderRepository = Readonly<{
+  // Query: Result型でエラーを返す
+  findById: (id: OrderId) => ResultAsync<Order | undefined, RepositoryError>;
 
-// Command
-fun store(order: Order)
+  // Command
+  store: (order: Order) => ResultAsync<void, RepositoryError>;
+}>;
 ```
 
-**同期型（Result/Either方式）**:
+**Promise方式（例外をフレームワークに委譲する場合）**:
 
-```kotlin
-// Query: Result型でエラーを返す
-fun findById(id: OrderId): Result<Order?, RepositoryError>
-
-// Command
-fun store(order: Order): Result<Unit, RepositoryError>
-```
-
-**非同期型（Future）**:
-
-```scala
-// Query: Futureのエラー機構を使用
-def findById(id: OrderId): Future[Option[Order]]
-
-// Command
-def store(order: Order): Future[Unit]
-```
-
-**非同期型（async/await + Result）**:
-
-```rust
-// Query
-async fn find_by_id(&self, id: &OrderId) -> Result<Option<Order>, RepositoryError>;
-
-// Command
-async fn store(&self, order: &Order) -> Result<(), RepositoryError>;
+```typescript
+type OrderRepository = Readonly<{
+  findById: (id: OrderId) => Promise<Order | undefined>;
+  store: (order: Order) => Promise<void>;
+}>;
 ```
 
 ## アンチパターン
 
 ### findByIdの戻り値が集約でない
 
-```kotlin
+```typescript
 // NG: DTOを返す
-fun findById(id: OrderId): OrderDto
+findById: (id: OrderId) => ResultAsync<OrderDto, RepositoryError>;
 
 // NG: テーブル行を返す
-fun findById(id: OrderId): OrderRecord
+findById: (id: OrderId) => ResultAsync<OrderRow, RepositoryError>;
 
 // NG: エンティティの一部を返す
-fun findById(id: OrderId): OrderSummary
+findById: (id: OrderId) => ResultAsync<OrderSummary, RepositoryError>;
 
 // OK: 集約を返す
-fun findById(id: OrderId): Order?
+findById: (id: OrderId) => ResultAsync<Order | undefined, RepositoryError>;
 ```
 
 ### ドメインロジックを含むメソッド名
 
 リポジトリは集約のI/O（保存・取得・削除）のみを担う。ドメイン固有の操作をメソッド名に含めてはならない。
 
-```kotlin
+```typescript
 // NG: ドメインロジックがリポジトリに漏れている
-fun leave(userId: UserId)          // 「退会」はドメインの振る舞い
-fun activate(orderId: OrderId)     // 「有効化」はドメインの振る舞い
-fun cancel(orderId: OrderId)       // 「キャンセル」はドメインの振る舞い
-fun approve(requestId: RequestId)  // 「承認」はドメインの振る舞い
-fun rename(userId: UserId)         // 「名前の変更」はドメインの振る舞い
+leave: (userId: UserId) => ...          // 「退会」はドメインの振る舞い
+activate: (orderId: OrderId) => ...     // 「有効化」はドメインの振る舞い
+cancel: (orderId: OrderId) => ...       // 「キャンセル」はドメインの振る舞い
+approve: (requestId: RequestId) => ...  // 「承認」はドメインの振る舞い
+rename: (userId: UserId) => ...         // 「名前の変更」はドメインの振る舞い
 
 // NG: DB操作を想起するメソッド名(リポジトリはDB以外の実装もありえるため)
-fun insert(order: Order)             // INSERT文を連想
-fun update(order: Order)             // UPDATE文を連想
-fun select(id: OrderId): Order?      // SELECT文を連想
-fun upsert(order: Order)             // UPSERT文を連想
+insert: (order: Order) => ...           // INSERT文を連想
+update: (order: Order) => ...           // UPDATE文を連想
+select: (id: OrderId) => ...            // SELECT文を連想
+upsert: (order: Order) => ...           // UPSERT文を連想
 
 // OK: コレクションとしてのI/O操作
-fun store(user: User)
-fun put(order: Order)
-fun add(order: Order)
-fun delete(order: Order)
-fun findById(id: OrderId): Order?
-fun storeMulti(orders: List<Order>): Int
-fun putAll(orders: List<Order>)
-fun addAll(orders: List<Order>)
-fun findByIds(ids: List<OrderId>): List<Order>
+store: (user: User) => ResultAsync<void, RepositoryError>;
+put: (order: Order) => ResultAsync<void, RepositoryError>;
+add: (order: Order) => ResultAsync<void, RepositoryError>;
+delete: (order: Order) => ResultAsync<void, RepositoryError>;
+findById: (id: OrderId) => ResultAsync<Order | undefined, RepositoryError>;
+storeMulti: (orders: ReadonlyArray<Order>) => ResultAsync<void, RepositoryError>;
+findByIds: (ids: ReadonlyArray<OrderId>) => ResultAsync<ReadonlyArray<Order>, RepositoryError>;
 ```
 
 **許可されるメソッド名**: 
@@ -183,13 +169,13 @@ fun findByIds(ids: List<OrderId>): List<Order>
 
 **正しい設計**: ドメインロジックは集約のメソッドで実行し、リポジトリはその結果を保存するだけ。
 
-```kotlin
-// 集約でドメインロジックを実行
-val user = userRepository.findById(userId)
-val leftUser = user.leave()  // 集約のメソッド
-
-// リポジトリは保存するだけ
-userRepository.store(leftUser)
+```typescript
+// 集約のコンパニオン関数でドメインロジックを実行し、リポジトリは保存するだけ
+userRepository
+  .findById(userId)
+  .andThen(ensureFound(userId))
+  .map(User.leave) // 集約のコンパニオン関数
+  .andThen((leftUser) => userRepository.store(leftUser));
 ```
 
 ### リポジトリから別のリポジトリを呼び出す
@@ -202,46 +188,46 @@ userRepository.store(leftUser)
 - **隠れた結合**: 集約間の依存がインフラ層に埋もれ、発見・変更が困難になる
 - **テスト困難性**: リポジトリのテストに別のリポジトリのモックが必要になる
 
-```kotlin
-// NG: リポジトリが別のリポジトリに依存
-class OrderRepositoryImpl(
-    private val productRepository: ProductRepository
-) : OrderRepository {
-    override fun store(order: Order) {
-        val product = productRepository.findById(order.productId)
-        // ...
-    }
-}
+```typescript
+// NG: リポジトリの実装が別のリポジトリに依存
+const orderRepository = (
+  db: Database,
+  productRepository: ProductRepository, // 別リポジトリへの依存
+): OrderRepository => ({
+  store: (order) =>
+    productRepository
+      .findById(order.productId)
+      .andThen(/* ... */),
+  // ...
+});
 
 // OK: ユースケース層で調整
-class PlaceOrderUseCase(
-    private val orderRepository: OrderRepository,
-    private val productRepository: ProductRepository,
-) {
-    fun execute(command: PlaceOrderCommand) {
-        val product = productRepository.findById(command.productId)
-        val order = Order.create(product.id, command.quantity)
-        orderRepository.store(order)
-    }
-}
+const placeOrderUseCase =
+  (orderRepository: OrderRepository, productRepository: ProductRepository) =>
+  (command: PlaceOrderCommand) =>
+    productRepository
+      .findById(command.productId)
+      .andThen(ensureFound(command.productId))
+      .map((product) => Order.create(command.orderId, product.id, command.quantity))
+      .andThen((order) => orderRepository.store(order));
 ```
 
 **検出基準**: リポジトリのコンストラクタまたはメソッド内で別のリポジトリを参照している。
 
 ### storeの引数・戻り値の違反
 
-```kotlin
+```typescript
 // NG: DTOを受け取る
-fun store(dto: OrderDto)
+store: (dto: OrderDto) => ResultAsync<void, RepositoryError>;
 
 // NG: 保存後のDBレコードを返す（CQS違反）
-fun store(order: Order): OrderRecord
+store: (order: Order) => ResultAsync<OrderRow, RepositoryError>;
 
 // NG: IDを返す（CQS違反）
-fun store(order: Order): OrderId
+store: (order: Order) => ResultAsync<OrderId, RepositoryError>;
 
 // OK: 集約を受け取り、voidを返す
-fun store(order: Order)
+store: (order: Order) => ResultAsync<void, RepositoryError>;
 ```
 
 ## チェック手順

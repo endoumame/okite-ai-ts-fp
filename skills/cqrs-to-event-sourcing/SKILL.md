@@ -5,7 +5,7 @@ description: >
   C側からQ側へのデータ同期問題（計算された値の同期不可、トリガーの限界、ポーリングの
   スケーラビリティ問題、ダブルコミット問題）を段階的に分析し、イベントを真のデータソースに
   する設計への到達過程を示す。CQRS導入検討、アーキテクチャ設計時に使用。
-  対象言語: 言語非依存。
+  対象言語: TypeScript（サーバーサイド）。
   トリガー：「CQRSにイベントソーシングは必要か」「C側とQ側の同期方法」
   「CQRSでモデルを分ける必要はないのか」「リードモデルの更新方法」
   「なぜイベントソーシングが必要か」「ダブルコミット問題」「CQRSの同期問題」
@@ -59,18 +59,32 @@ CQRSにおいて、C側（コマンド）とQ側（クエリ）のデータは�
 
 ★の値は**C側のデータベースに存在しない**。ドメインオブジェクトの振る舞いによって計算される派生値である。
 
-```scala
-case class Cart(id: CartId, items: CartItems, ...) {
-  // 合計金額はドメインオブジェクトの計算結果であり、DBに保存されない
-  def totalPrice(priceResolver: ItemId => Price): Price =
-    items.fold(Price.zero){ (t, item) => t + item.price(priceResolver) }
-}
+```typescript
+type Cart = Readonly<{
+  kind: "Cart";
+  id: CartId;
+  items: ReadonlyArray<CartItem>;
+}>;
 
-case class CartItem(id: CartItemId, itemId: ItemId, quantity: Quantity, ...) {
+type CartItem = Readonly<{
+  id: CartItemId;
+  itemId: ItemId;
+  quantity: Quantity;
+}>;
+
+const CartItem = {
   // 単価は外部から提供され、価格は計算される
-  def price(priceResolver: ItemId => Price): Price =
-    priceResolver(itemId) * quantity
-}
+  price: (item: CartItem, priceResolver: (itemId: ItemId) => Price): Price =>
+    Price.multiply(priceResolver(item.itemId), item.quantity),
+} as const;
+
+const Cart = {
+  // 合計金額はドメインオブジェクトの計算結果であり、DBに保存されない
+  totalPrice: (cart: Cart, priceResolver: (itemId: ItemId) => Price): Price =>
+    cart.items
+      .map((item) => CartItem.price(item, priceResolver))
+      .reduce(Price.add, Price.zero),
+} as const;
 ```
 
 ## 同期方法の段階的検討と限界
@@ -85,12 +99,14 @@ C側のテーブル更新時にSQLでQ側を書き込む。
 - 同じ計算ロジックのSQLを書くのは困難であり、ビジネスロジックの重複を生む
 - 苦肉の策として計算結果もC側に保存すると、リポジトリのインターフェースが歪む
 
-```scala
+```typescript
 // ❌ リポジトリに計算ロジックの責務が漏れる
-trait CartRepository {
-  def store(cart: Cart, priceResolver: ItemId => Price): Unit
-  // priceResolverはリポジトリの責務ではない
-}
+type CartRepository = Readonly<{
+  store: (
+    cart: Cart,
+    priceResolver: (itemId: ItemId) => Price, // priceResolverはリポジトリの責務ではない
+  ) => ResultAsync<void, RepositoryError>;
+}>;
 ```
 
 ### 方法2: ポーリングによる同期
