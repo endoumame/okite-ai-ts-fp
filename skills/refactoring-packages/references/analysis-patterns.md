@@ -54,17 +54,9 @@
 | 循環依存 | 0 | >0 |
 | 外部公開率 | <30% | >50% |
 
-## 言語別ベストプラクティス
+## TypeScriptベストプラクティス
 
-### Rust
-- mod.rs禁止（Rust 2018スタイル）
-- `{name}/tests.rs`でテスト分離
-- 1ファイル1公開型
-
-### TypeScript/JavaScript
-- barrel export（index.ts）の適切な使用
+- barrel export（index.ts）は再エクスポート専用にする（肥大化防止）
 - 相対インポートの深さ制限
-
-### Python
-- `__init__.py`の肥大化防止
-- 相対インポートの一貫性
+- 1ファイル1公開型（1概念1ファイル: 型 + コンパニオンオブジェクト）
+- `{name}.test.ts` でテスト分離

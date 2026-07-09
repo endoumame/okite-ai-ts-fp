@@ -26,7 +26,7 @@
 | [`cqrs-aggregate-modeling`](../skills/cqrs-aggregate-modeling/SKILL.md) | CQRS/ES導入時の集約モデリング支援 |
 | [`cqrs-to-event-sourcing`](../skills/cqrs-to-event-sourcing/SKILL.md) | CQRSでESが必要になる背景を整理 |
 | [`cqrs-tradeoffs`](../skills/cqrs-tradeoffs/SKILL.md) | CQRSの一貫性/可用性/拡張性のトレードオフ分析 |
-| [`pekko-cqrs-es-implementation`](../skills/pekko-cqrs-es-implementation/SKILL.md) | Scala 3 + PekkoでのCQRS/ES実装パターン |
+| [`cqrs-es-implementation`](../skills/cqrs-es-implementation/SKILL.md) | TypeScriptでのCQRS/ES実装パターン |
 
 ## Architecture / Design
 

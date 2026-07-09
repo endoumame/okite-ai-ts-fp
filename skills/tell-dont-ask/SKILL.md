@@ -103,7 +103,7 @@ const label = Address.format(user.address); // Unregistered は "住所未登録
 
 | 原則 / スキル | 関係 |
 |------|------|
-| law-of-demeter | 連鎖呼び出しを避ける（`a.getB().getC()` → `a.doC()`） |
+| law-of-demeter | 連鎖参照を避ける（`a.b.c` → `A.cOf(a)`） |
 | Feature Envy | 他クラスのデータに執着 → 責任を移動 |
 | 単一責任原則 | データと処理を同じ場所に |
 | カプセル化 | 内部状態を隠蔽し振る舞いを公開 |

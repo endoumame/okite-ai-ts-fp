@@ -36,8 +36,8 @@ const Orders = {
     values: orders.values.filter(Order.isPending),
   }),
 
-  overdue: (orders: Orders): Orders => ({
-    values: orders.values.filter(Order.isOverdue),
+  overdue: (orders: Orders, now: Date): Orders => ({
+    values: orders.values.filter(Order.isOverdue(now)),
   }),
 
   // 検索
@@ -57,18 +57,19 @@ const Orders = {
   // 状態判定
   isEmpty: (orders: Orders): boolean => orders.values.length === 0,
 
-  hasOverdue: (orders: Orders): boolean =>
-    orders.values.some(Order.isOverdue),
+  hasOverdue: (orders: Orders, now: Date): boolean =>
+    orders.values.some(Order.isOverdue(now)),
 } as const;
 ```
 
 要素側のコンパニオンオブジェクトに述語を定義し、宣言的に組み合わせる。
+時刻に依存する述語は `now` を引数で受け取る（テストで時刻を固定できる）。
 
 ```typescript
 const Order = {
   isPending: (order: Order) => order.kind === "Pending",
-  isOverdue: (order: Order) =>
-    order.kind === "Pending" && order.dueDate.getTime() < Date.now(),
+  isOverdue: (now: Date) => (order: Order) =>
+    order.kind === "Pending" && order.dueDate.getTime() < now.getTime(),
 } as const;
 ```
 

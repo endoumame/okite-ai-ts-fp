@@ -119,7 +119,7 @@ pricing/
 ❌ pricing → order (循環の可能性)
 ```
 
-## 言語別ガイダンス
+## TypeScriptガイダンス
 
 詳細は [references/language-guides.md](references/language-guides.md) を参照。
 

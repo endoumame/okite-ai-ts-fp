@@ -1,10 +1,10 @@
 ---
 name: custom-linter-creator
 description: >-
-  各プログラミング言語の既存リンターエコシステムを活用してカスタムlintルールを作成するスキル。
+  既存のリンターエコシステムを活用してカスタムlintルールを作成するスキル。
   人間向けではなくAIエージェント向けのリンターであり、エラーメッセージはAIに対する修正指示プロンプトとして機能する。
-  Rust(dylint)、TypeScript/JavaScript(ESLint)、Python(pylint)、Go(golangci-lint)等、
-  言語ごとの標準的な方法でカスタムルールを `lints/` ディレクトリに作成する。
+  TypeScript(ESLint + typescript-eslint)の標準的な方法でカスタムルールを
+  `lints/` ディレクトリに作成する。
   以下の場合に使用する: (1) プロジェクト固有のコーディングルールをAIに強制させたいとき、
   (2) 違反時にAIが読める修正指示を出力するlintルールを作りたいとき、
   (3) 命名規則・構造パターン・一貫性ルールをAI駆動のリンティングで強制したいとき。
@@ -24,34 +24,28 @@ description: >-
 - **AI向けエラーメッセージ**: lint違反メッセージをAIが理解・実行できる修正指示として記述する
 - **`lints/` ディレクトリ**: プロジェクトルートの `lints/` にカスタムルールを配置する
 
-## 言語別ガイド（クイックリンク）
+## 実装ガイド
 
-詳細な実装手順は [references/language-ecosystems.md](references/language-ecosystems.md) を参照。
-
-| 言語 | リンターツール | 詳細リンク |
-|------|-------------|-----------|
-| Rust | dylint | [Rust (dylint)](references/language-ecosystems.md#rust-dylint) |
-| TypeScript/JavaScript | ESLint | [ESLint](references/language-ecosystems.md#typescript--javascript-eslint) |
-| Python | pylint | [Python (pylint)](references/language-ecosystems.md#python-pylint) |
-| Go | golangci-lint | [Go (golangci-lint)](references/language-ecosystems.md#go-golangci-lint--analysis) |
+詳細な実装手順は [references/eslint.md](references/eslint.md) を参照
+（セットアップ、ルール実装、flat configへの統合、型情報を使うルール、既存ルールの活用）。
 
 ## ワークフロー
 
-### 1. 対象言語の特定
+### 1. ツールチェーンの確認
 
-プロジェクトの言語を確認し、上記テーブルから適切なリンターを選択する。
+プロジェクトの ESLint / typescript-eslint のバージョンと設定形式（flat config）を確認する。
 
 **確認項目:**
-- [ ] プロジェクトのメイン言語を特定した
-- [ ] 対応するリンターツールがインストール可能か確認した
+- [ ] ESLint のバージョンと設定ファイル形式を特定した
+- [ ] 強制したい規約が既存ルール（typescript-eslint等）で実現できないか確認した
 
 ### 2. `lints/` ディレクトリの初期化
 
-言語別ガイドに従い、`lints/` ディレクトリを初期化する。
+実装ガイドに従い、`lints/` ディレクトリを初期化する。
 
 **確認項目:**
 - [ ] `lints/` ディレクトリを作成した
-- [ ] 言語固有の設定ファイル（Cargo.toml / package.json 等）を配置した
+- [ ] `package.json` を配置した
 - [ ] エントリポイントファイルを作成した
 
 **検証:** `ls -la lints/` でファイル構造を確認する。
@@ -85,14 +79,11 @@ description: >-
 2. **検証**: AI向けエラーメッセージが正しく出力されるか確認する
 3. **修正**: メッセージが不明瞭なら修正し、再度実行する
 
-**言語別実行コマンド:**
+**実行コマンド:**
 
-| 言語 | 実行コマンド | 期待される出力 |
-|------|------------|--------------|
-| Rust | `cargo dylint --all` | 違反箇所のファイルパス・行番号とAI向けメッセージ |
-| TypeScript/JS | `npx eslint .` | 違反箇所とmessageIdに対応するメッセージ |
-| Python | `pylint --load-plugins=lints.checkers.xxx src/` | メッセージコード(C9001等)と詳細メッセージ |
-| Go | `./bin/linter ./...` または `golangci-lint run` | 違反箇所の位置情報とメッセージ |
+| 実行コマンド | 期待される出力 |
+|------------|--------------|
+| `npx eslint .` | 違反箇所とmessageIdに対応するAI向けメッセージ |
 
 **確認項目:**
 - [ ] 違反コードでエラーが検出された
@@ -120,30 +111,29 @@ description: >-
 
 ### 具体例
 
-**Rust (mod.rs禁止ルール):**
+**曖昧サフィックス禁止ルール:**
 ```
-このファイルは mod.rs を使用しているが、プロジェクト規約で禁止されている。
+型 '{type_name}' は曖昧なサフィックス '{suffix}' を使用している。
 修正手順:
-1. このファイルの内容を親ディレクトリ名.rs にコピーする
-2. 例: src/actors/mod.rs → src/actors.rs に移動する
-3. mod.rs ファイルを削除する
-4. 他ファイルの use/mod 宣言に変更は不要（パスは同じ）
-コンテキスト: {file_path}:{line_number} の {module_name}
-スコープ: 対象ファイルとその移動先のみ変更すること
-理由: Rust 2018 エディションのモジュールスタイルに統一するため
-```
-
-**ESLint (曖昧サフィックス禁止ルール):**
-```
-クラス '{class_name}' は曖昧なサフィックス '{suffix}' を使用している。
-修正手順:
-1. このクラスの責務を特定する（データアクセス？認証？調整？）
+1. この型の責務を特定する（データアクセス？認証？調整？）
 2. 責務を具体的に表す名前に変更する
    例: UserManager → UserRepository / UserAuthenticator / UserCoordinator
-3. このクラスへの全参照を新しい名前に更新する
-コンテキスト: {file_path}:{line_number} の {class_name}
-スコープ: クラス定義とその参照のみ変更すること
+3. この型への全参照を新しい名前に更新する
+コンテキスト: {file_path}:{line_number} の {type_name}
+スコープ: 型定義とその参照のみ変更すること
 理由: Managerは責務が曖昧で、コードの意図が伝わりにくいため
+```
+
+**バレルファイル肥大化禁止ルール:**
+```
+index.ts に型または関数が直接定義されている。
+修正手順:
+1. 定義を専用ファイル（1概念1ファイル）へ移動する
+2. index.ts には再エクスポート文のみを残す
+3. 移動した定義への参照パスを更新する
+コンテキスト: {file_path}:{line_number} の {identifier}
+スコープ: 対象定義とその参照のみ変更すること
+理由: バレルファイルは再エクスポート専用とし、循環依存を防ぐため
 ```
 
 ### 設計指針

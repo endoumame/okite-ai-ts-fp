@@ -123,10 +123,10 @@ services/
 repositories/
 
 # 良い例: ドメイン境界で分割
-user_management/
-  handler.rs
-  service.rs
-  repository.rs
+user-management/
+  handler.ts
+  usecase.ts
+  repository.ts
 ```
 
 ### CRP: 共通再利用原則
@@ -135,10 +135,10 @@ user_management/
 → 使わないものへの依存を強制しない。
 
 **違反例:**
-```rust
-// user.rs - メール検証に依存させてしまう例
-pub struct User { /* ... */ }
-pub fn validate_email(s: &str) -> bool { /* ... */ }  // 無関係
+```typescript
+// user.ts - メール検証に依存させてしまう例
+export type User = Readonly<{ /* ... */ }>;
+export const isValidEmail = (s: string): boolean => { /* ... */ }; // 無関係
 ```
 
 ### ADP: 非循環依存原則
@@ -148,7 +148,7 @@ pub fn validate_email(s: &str) -> bool { /* ... */ }  // 無関係
 
 **解決策:**
 1. 共有型を新しいパッケージへ抽出する
-2. 依存性逆転（トレイト）を使う
+2. 依存性逆転（ポートとなる type を安定側に定義）を使う
 3. 本当に同一責務ならパッケージを統合する
 
 ### SDP: 安定依存原則
@@ -164,7 +164,7 @@ pub fn validate_email(s: &str) -> bool { /* ... */ }  // 無関係
 ### SAP: 安定抽象原則
 安定なパッケージは抽象的に、不安定なパッケージは具体的に。
 
-→ コア/ドメインはトレイトを定義し、境界側が実装する。
+→ コア/ドメイン側がポートとなる type を定義し、境界側が実装する。
 
 ## 分割基準の比較
 

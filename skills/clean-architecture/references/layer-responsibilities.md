@@ -100,15 +100,17 @@ Interface Adapters → Use Cases → Domain
 ### 依存性逆転の適用例
 
 ```typescript
-// ユースケース層（Output Port）
-interface UserRepository {
-  findById(id: UserId): Promise<User | null>;
-}
+// ユースケース層（Output Port）: 関数プロパティ記法の type で定義
+type UserRepository = Readonly<{
+  findById: (id: UserId) => ResultAsync<User | undefined, RepositoryError>;
+}>;
 
-// インターフェースアダプタ層
-class PostgresUserRepository implements UserRepository {
-  async findById(id: UserId): Promise<User | null> {
-    // DB実装
-  }
-}
+// インターフェースアダプタ層: ファクトリ関数で実装
+const pgUserRepository = (db: Database): UserRepository => ({
+  findById: (id) =>
+    ResultAsync.fromPromise(
+      db.queryOne("SELECT * FROM users WHERE id = ?", [id]),
+      (cause): RepositoryError => ({ kind: "RepositoryError", cause }),
+    ).map((row) => (row === undefined ? undefined : UserSchema.parse(row))),
+});
 ```

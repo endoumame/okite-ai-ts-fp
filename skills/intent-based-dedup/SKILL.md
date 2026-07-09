@@ -63,76 +63,62 @@ description: >-
 
 DRY原則が正しく適用されるケース。
 
-```rust
+```typescript
 // ❌ 同じ目的の処理が2箇所に重複
-fn report_even_squares(numbers: &[i32]) -> Vec<i32> {
-    numbers.iter()
-        .filter(|&&x| x % 2 == 0)
-        .map(|&x| x * x)
-        .collect()
-}
+const reportEvenSquares = (numbers: ReadonlyArray<number>): ReadonlyArray<number> =>
+  numbers.filter((x) => x % 2 === 0).map((x) => x * x);
 
-fn display_even_squares(numbers: &[i32]) -> Vec<i32> {
-    numbers.iter()
-        .filter(|&&x| x % 2 == 0)
-        .map(|&x| x * x)
-        .collect()
-}
+const displayEvenSquares = (numbers: ReadonlyArray<number>): ReadonlyArray<number> =>
+  numbers.filter((x) => x % 2 === 0).map((x) => x * x);
 
 // ✅ 共通化: 同じ目的なので1つにまとめる
-fn even_squares(numbers: &[i32]) -> Vec<i32> {
-    numbers.iter()
-        .filter(|&&x| x % 2 == 0)
-        .map(|&x| x * x)
-        .collect()
-}
+const evenSquares = (numbers: ReadonlyArray<number>): ReadonlyArray<number> =>
+  numbers.filter((x) => x % 2 === 0).map((x) => x * x);
 ```
 
 ### 2. 字面が異なる × 意図が同じ → 統一する
 
 同じ目的だが異なる実装スタイルで書かれているケース。
 
-```rust
+```typescript
 // パターンA: 関数型アプローチ
-fn total_a(values: &[i32]) -> i32 {
-    values.iter().fold(0, |acc, &x| acc + x)
-}
+const totalA = (values: ReadonlyArray<number>): number =>
+  values.reduce((acc, x) => acc + x, 0);
 
 // パターンB: 命令型アプローチ
-fn total_b(values: &[i32]) -> i32 {
-    let mut sum = 0;
-    for &v in values { sum += v; }
-    sum
-}
+const totalB = (values: ReadonlyArray<number>): number => {
+  let sum = 0;
+  for (const v of values) sum += v;
+  return sum;
+};
 
-// ✅ どちらか一方に統一（チーム規約に従う）
-fn total(values: &[i32]) -> i32 {
-    values.iter().sum()
-}
+// ✅ 宣言的スタイルに統一する
+const total = (values: ReadonlyArray<number>): number =>
+  values.reduce((acc, x) => acc + x, 0);
 ```
 
 ### 3. 字面が同じ × 意図が異なる → 共通化禁止（最重要）
 
 **最も危険なケース。** 形式上同じコードでも、ビジネス上の目的が異なる。
 
-```rust
+```typescript
 // ケース1: 攻撃力計算（地形倍率を適用）
-fn adjusted_attack_points(weapon_points: &[i32]) -> Vec<i32> {
-    weapon_points.iter()
-        .map(|&x| x * 2)
-        .filter(|&x| x % 2 == 0)
-        .map(|x| x * x)
-        .collect()
-}
+const adjustedAttackPoints = (
+  weaponPoints: ReadonlyArray<number>,
+): ReadonlyArray<number> =>
+  weaponPoints
+    .map((x) => x * 2)
+    .filter((x) => x % 2 === 0)
+    .map((x) => x * x);
 
 // ケース2: 武器加工費用計算
-fn weighted_crafting_costs(amounts: &[i32]) -> Vec<i32> {
-    amounts.iter()
-        .map(|&x| x * 2)
-        .filter(|&x| x % 2 == 0)
-        .map(|x| x * x)
-        .collect()
-}
+const weightedCraftingCosts = (
+  amounts: ReadonlyArray<number>,
+): ReadonlyArray<number> =>
+  amounts
+    .map((x) => x * 2)
+    .filter((x) => x % 2 === 0)
+    .map((x) => x * x);
 ```
 
 **字面は同じだが共通化してはならない。** 理由：
@@ -141,12 +127,12 @@ fn weighted_crafting_costs(amounts: &[i32]) -> Vec<i32> {
 - 費用計算の変更（税率適用等）が攻撃力計算を壊す
 - 変更理由が異なる = 共通化すると結合度が不正に上がる
 
-```rust
+```typescript
 // ❌ 危険な共通化
-fn apply_formula(values: &[i32]) -> Vec<i32> { /* ... */ }
+const applyFormula = (values: ReadonlyArray<number>): ReadonlyArray<number> => { /* ... */ };
 
-let attack = apply_formula(&weapon_points);  // 攻撃力？
-let cost = apply_formula(&amounts);          // 費用？
+const attack = applyFormula(weaponPoints); // 攻撃力？
+const cost = applyFormula(amounts);        // 費用？
 // → 一方を変更すると他方が壊れる
 ```
 

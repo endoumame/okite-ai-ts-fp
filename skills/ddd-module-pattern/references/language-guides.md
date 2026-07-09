@@ -1,159 +1,66 @@
-# 言語別ガイダンス
+# TypeScriptガイダンス
 
-DDDモジュールパターンを各言語で適用する際の具体的な構造例。
+DDDモジュールパターンをTypeScriptで適用する際の具体的な構造例。
 
-## Java/Kotlin
-
-```
-com.example.domain/
-  order/
-    Order.java
-    OrderId.java
-    OrderItem.java
-    OrderStatus.java
-  customer/
-    Customer.java
-    CustomerId.java
-    CustomerName.java
-  pricing/
-    PricingPolicy.java
-    Discount.java
-    Money.java
-```
-
-**ポイント**:
-- パッケージ名は小文字のドメイン用語
-- 実装クラスはインフラ層に配置
-
-## Rust
+## ディレクトリ構造
 
 ```
 domain/
   order/
-    mod.rs
-    order.rs
-    order_id.rs
-    order_item.rs
-  customer/
-    mod.rs
-    customer.rs
-    customer_id.rs
-  pricing/
-    mod.rs
-    pricing_policy.rs
-    money.rs
-```
-
-**ポイント**:
-- `mod.rs` または `{module_name}.rs` + `{module_name}/` 方式
-- traitはドメインモジュール内で定義
-- 実装はインフラクレートに配置
-
-## TypeScript
-
-```
-domain/
-  order/
-    index.ts
-    Order.ts
-    OrderId.ts
-    OrderItem.ts
+    index.ts          # 再エクスポートのみ
+    order.ts          # type Order + const Order（コンパニオン）
+    order-id.ts       # type OrderId + const OrderId
+    order-item.ts
+    order-status.ts
   customer/
     index.ts
-    Customer.ts
-    CustomerId.ts
+    customer.ts
+    customer-id.ts
+    customer-name.ts
   pricing/
     index.ts
-    PricingPolicy.ts
-    Money.ts
+    pricing-policy.ts
+    discount.ts
+    money.ts
 ```
 
 **ポイント**:
-- `index.ts` で公開APIをエクスポート
-- インターフェースはドメインディレクトリ内
-- バレルエクスポートでインポートを簡潔に
+- ディレクトリ名は小文字のドメイン用語（ユビキタス言語の一部になる）
+- 1概念1ファイル: 判別可能ユニオンの型とコンパニオンオブジェクトを同居させる
+- `index.ts` は再エクスポート専用（型や関数を直接定義しない）
+- リポジトリのインターフェース（type）はユースケース層に配置し、実装はインフラ層に配置
 
-## Python
+## ファイルの中身の例
 
-```
-domain/
-  order/
-    __init__.py
-    order.py
-    order_id.py
-    order_item.py
-  customer/
-    __init__.py
-    customer.py
-    customer_id.py
-  pricing/
-    __init__.py
-    pricing_policy.py
-    money.py
+```typescript
+// domain/order/order-id.ts — Branded Type + コンパニオンオブジェクト
+import { z } from "zod";
+
+export const OrderIdBrand = Symbol();
+const OrderIdSchema = z.string().uuid().brand<typeof OrderIdBrand>();
+export type OrderId = z.infer<typeof OrderIdSchema>;
+
+export const OrderId = {
+  schema: OrderIdSchema,
+  parse: (raw: string) => OrderIdSchema.safeParse(raw),
+} as const;
 ```
 
-**ポイント**:
-- `__init__.py` で公開クラスをエクスポート
-- 型ヒントを活用
-
-## Go
-
-```
-domain/
-  order/
-    order.go
-    order_id.go
-    order_item.go
-  customer/
-    customer.go
-    customer_id.go
-  pricing/
-    pricing_policy.go
-    money.go
+```typescript
+// domain/order/index.ts — 公開APIの再エクスポート
+export { OrderId } from "./order-id";
+export { Order } from "./order";
+export { OrderItem } from "./order-item";
 ```
 
-**ポイント**:
-- パッケージ = ディレクトリ
-- インターフェースは使用側で定義する慣習もあるが、ドメインパッケージ内でも可
-- 小さなインターフェースを推奨
-
-## Scala
+## アンチパターン
 
 ```
-domain/
-  order/
-    Order.scala
-    OrderId.scala
-    OrderItem.scala
-  customer/
-    Customer.scala
-    CustomerId.scala
-  pricing/
-    PricingPolicy.scala
-    Money.scala
+❌ domain/
+     entities/        # 技術駆動パッケージング
+     value-objects/
+     types.ts         # 型の寄せ集めファイル
 ```
 
-**ポイント**:
-- パッケージオブジェクトで共通型をエクスポート
-- case classで値オブジェクトを表現
-
-## C#
-
-```
-Domain/
-  Order/
-    Order.cs
-    OrderId.cs
-    OrderItem.cs
-  Customer/
-    Customer.cs
-    CustomerId.cs
-  Pricing/
-    PricingPolicy.cs
-    Money.cs
-```
-
-**ポイント**:
-- 名前空間 = フォルダ構造
-- インターフェースは`I`プレフィックス
-- recordで値オブジェクトを表現（C# 9+）
+技術的な分類（entities/, value-objects/）ではなく、ドメイン用語（order/, customer/）で
+モジュールを分ける。詳細は SKILL.md 本文を参照。
